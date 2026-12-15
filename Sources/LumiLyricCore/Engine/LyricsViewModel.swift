@@ -58,6 +58,19 @@ public final class LyricsViewModel: ObservableObject {
     public let audioDeviceManager: AudioDeviceManager
     public let sleepTimer: SleepTimerController
     public let quotesStore: LyricQuotesStore
+    public let statsStore: ListeningStatsStore
+    public var listeningStatsStore: ListeningStatsStore { statsStore }
+    private var listeningTracker: ListeningSessionTracker
+
+    /// Live listening seconds accumulated today (in-memory, updated without extra timers).
+    public var todayListeningSeconds: Double {
+        statsStore.todaySeconds()
+    }
+
+    /// Monotonic revision for UI subscribers that do not observe `statsStore` directly.
+    public var statsVersion: Int {
+        statsStore.revision
+    }
 
     @Published public var isDemoMode: Bool = false {
         didSet {
@@ -185,7 +198,8 @@ public final class LyricsViewModel: ObservableObject {
         backdropSampler: DesktopLuminanceSampler? = nil,
         audioDeviceManager: AudioDeviceManager? = nil,
         sleepTimer: SleepTimerController? = nil,
-        quotesStore: LyricQuotesStore? = nil
+        quotesStore: LyricQuotesStore? = nil,
+        statsStore: ListeningStatsStore? = nil
     ) {
         self.themeStore = themeStore ?? ThemeStore()
         self.spotifyBridge = spotifyBridge ?? SpotifyBridge()
@@ -196,6 +210,9 @@ public final class LyricsViewModel: ObservableObject {
         self.audioDeviceManager = audioDeviceManager ?? AudioDeviceManager()
         self.sleepTimer = sleepTimer ?? SleepTimerController()
         self.quotesStore = quotesStore ?? LyricQuotesStore()
+        let resolvedStatsStore = statsStore ?? ListeningStatsStore()
+        self.statsStore = resolvedStatsStore
+        self.listeningTracker = ListeningSessionTracker(store: resolvedStatsStore)
 
         self.themeStore.objectWillChange
             .sink { [weak self] _ in
@@ -228,6 +245,12 @@ public final class LyricsViewModel: ObservableObject {
             .store(in: &cancellables)
 
         self.quotesStore.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
+        self.statsStore.objectWillChange
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
@@ -330,6 +353,8 @@ public final class LyricsViewModel: ObservableObject {
         playlistTask?.cancel()
         playlistTask = nil
         stopMenuBarTicker()
+        listeningTracker.ingest(status: .notRunning, track: nil, source: nil, isDemoMode: isDemoMode)
+        _ = statsStore.flush()
     }
 
     public func dismissErrorBanner() {
@@ -1020,8 +1045,9 @@ public final class LyricsViewModel: ObservableObject {
     }
 
     /// Exposed for deterministic unit testing of track-change clearing & race guards.
-    public func applySpotifySnapshot(_ snapshot: SpotifySnapshot, forceSnap: Bool = true) {
-        handleSpotifySnapshot(snapshot, forceSnap: forceSnap)
+    /// `now` is injectable so listening-stats integration tests never depend on wall-clock time.
+    public func applySpotifySnapshot(_ snapshot: SpotifySnapshot, forceSnap: Bool = true, now: Date = Date()) {
+        handleSpotifySnapshot(snapshot, forceSnap: forceSnap, statsNow: now)
     }
 
     // MARK: - Internal State Transitions
@@ -1032,6 +1058,13 @@ public final class LyricsViewModel: ObservableObject {
         demoEndTask = nil
         clearLoop(silently: true)
         if isDemoMode {
+            // Close and persist any real listening session; demo playback is never counted.
+            listeningTracker.ingest(
+                status: playbackStatus,
+                track: currentTrack,
+                source: currentTrack?.source ?? activePlayerSource,
+                isDemoMode: true
+            )
             activeErrorBanner = nil
             let demoTrack = DemoTrackProvider.track
             currentTrack = demoTrack
@@ -1061,7 +1094,14 @@ public final class LyricsViewModel: ObservableObject {
         }
     }
 
-    private func handleSpotifySnapshot(_ snapshot: SpotifySnapshot, forceSnap: Bool) {
+    private func handleSpotifySnapshot(_ snapshot: SpotifySnapshot, forceSnap: Bool, statsNow: Date = Date()) {
+        listeningTracker.ingest(
+            status: snapshot.status,
+            track: snapshot.track,
+            source: snapshot.track?.source ?? players.activeSource,
+            isDemoMode: isDemoMode,
+            now: statsNow
+        )
         guard !isDemoMode else { return }
 
         if snapshot.status != .notRunning {
