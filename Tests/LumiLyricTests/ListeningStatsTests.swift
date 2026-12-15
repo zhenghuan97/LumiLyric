@@ -928,6 +928,31 @@ final class ListeningStatsTests: XCTestCase {
     }
 
     @MainActor
+    func testClearingDuringPlaybackResetsTimeAndPlayThresholdWithoutStoppingPlayback() {
+        let calendar = makeCalendar()
+        let (store, _, directory) = makeTempStore(calendar: calendar)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let tracker = ListeningSessionTracker(store: store)
+        let track = makeTrack("Continuous Song")
+        let start = makeDate(2024, 6, 15, 10, 0, 0, calendar: calendar)
+        feed(tracker, track: track, at: start)
+        feed(tracker, track: track, at: start.addingTimeInterval(10))
+        XCTAssertTrue(store.clearAll())
+        feed(tracker, track: track, at: start.addingTimeInterval(15))
+        XCTAssertTrue(store.days.isEmpty)
+        feed(tracker, track: track, at: start.addingTimeInterval(25))
+        XCTAssertEqual(store.todaySeconds(now: start), 10)
+        XCTAssertEqual(store.summary(for: .week7, now: start).todayTrackCount, 0)
+        feed(tracker, track: track, at: start.addingTimeInterval(30))
+        XCTAssertEqual(store.summary(for: .week7, now: start).todayTrackCount, 1)
+        XCTAssertTrue(store.clearAll())
+        feed(tracker, track: track, at: start.addingTimeInterval(32))
+        feed(tracker, track: track, at: start.addingTimeInterval(47))
+        XCTAssertEqual(store.todaySeconds(now: start), 15)
+        XCTAssertEqual(store.summary(for: .week7, now: start).todayTrackCount, 1)
+    }
+
+    @MainActor
     func testFailedWriteKeepsMemoryAndReportsFailureForFlushAndClearAll() throws {
         let calendar = makeCalendar()
         let directory = FileManager.default.temporaryDirectory
@@ -954,6 +979,9 @@ final class ListeningStatsTests: XCTestCase {
         XCTAssertNotNil(store.lastSaveError)
         XCTAssertEqual(store.todaySeconds(now: start), 10, accuracy: 0.0001)
         XCTAssertFalse(store.document.days.isEmpty)
+        feed(tracker, track: track, at: start.addingTimeInterval(15))
+        XCTAssertEqual(store.todaySeconds(now: start), 15)
+        XCTAssertEqual(store.summary(for: .week7, now: start).todayTrackCount, 1)
     }
 
     @MainActor

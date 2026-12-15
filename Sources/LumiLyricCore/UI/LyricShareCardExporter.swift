@@ -219,7 +219,11 @@ struct LyricPoster: View {
 @MainActor
 public enum LyricShareCardExporter {
     static func png(content: LyricPosterContent, style: LyricPosterStyle, showTranslation: Bool) -> Data? {
-        let renderer = ImageRenderer(content: LyricPoster(content: content, style: style, showTranslation: showTranslation))
+        opaquePNG(LyricPoster(content: content, style: style, showTranslation: showTranslation))
+    }
+
+    static func opaquePNG<Content: View>(_ content: Content) -> Data? {
+        let renderer = ImageRenderer(content: content)
         renderer.scale = 2
         renderer.isOpaque = true
         guard let image = renderer.cgImage else { return nil }

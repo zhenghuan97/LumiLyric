@@ -249,6 +249,19 @@ public struct ListeningStatsSummary: Sendable, Equatable {
 
 // MARK: - Pure Aggregation Engine
 
+/// Reports can also focus on today while retaining the full history for streaks.
+enum ListeningStatsPeriod: Hashable, Sendable {
+    case today
+    case range(StatsRange)
+
+    var title: String {
+        switch self {
+        case .today: "今日"
+        case .range(let range): range.rawValue
+        }
+    }
+}
+
 enum ListeningStatsCalculator {
     static func dayKey(for date: Date, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
@@ -283,6 +296,15 @@ enum ListeningStatsCalculator {
         range: StatsRange,
         now: Date
     ) -> ListeningStatsSummary {
+        summary(from: document, calendar: calendar, period: .range(range), now: now)
+    }
+
+    static func summary(
+        from document: ListeningStatsDocument,
+        calendar: Calendar,
+        period: ListeningStatsPeriod,
+        now: Date
+    ) -> ListeningStatsSummary {
         let today = calendar.startOfDay(for: now)
         let todayKey = dayKey(for: today, calendar: calendar)
         let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
@@ -295,12 +317,14 @@ enum ListeningStatsCalculator {
         let todayTrackCount = max(0, todayRecord?.trackPlayCount ?? 0)
 
         var seriesStart: Date?
-        switch range {
-        case .week7:
+        switch period {
+        case .today:
+            seriesStart = today
+        case .range(.week7):
             seriesStart = calendar.date(byAdding: .day, value: -6, to: today) ?? today
-        case .days30:
+        case .range(.days30):
             seriesStart = calendar.date(byAdding: .day, value: -29, to: today) ?? today
-        case .all:
+        case .range(.all):
             let earliest = document.days.keys
                 .compactMap { date(fromDayKey: $0, calendar: calendar) }
                 .min()
@@ -565,12 +589,14 @@ enum ListeningStatsCalculator {
 public extension ListeningStatsSummary {
     /// Deterministic 30-day fictional preview for the iteration-2 dashboard.
     /// Built purely in memory: this never touches the real statistics file.
-    static func demoPreview(now: Date = Date(), calendar: Calendar = .current) -> ListeningStatsSummary {
+    static func demoPreview(
+        range: StatsRange = .days30, now: Date = Date(), calendar: Calendar = .current
+    ) -> ListeningStatsSummary {
         let document = ListeningStatsCalculator.demoDocument(now: now, calendar: calendar)
         return ListeningStatsCalculator.summary(
             from: document,
             calendar: calendar,
-            range: .days30,
+            range: range,
             now: now
         )
     }
@@ -599,7 +625,12 @@ extension ListeningStatsCalculator {
 
     static func demoDocument(now: Date, calendar: Calendar) -> ListeningStatsDocument {
         let today = calendar.startOfDay(for: now)
-        let restDayIndices: Set<Int> = [4, 11, 12, 19]
+        // Vary the fictional daily routine, including rest days and a longer weekend.
+        let dailyMinutes = [
+            38, 71, 46, 95, 0, 57, 88, 114, 67, 54,
+            81, 0, 0, 75, 42, 66, 93, 51, 39, 0,
+            64, 82, 55, 78, 42, 96, 70, 116, 66, 84
+        ]
         let hourWeights: [(hour: Int, weight: Double)] = [
             (8, 0.10), (9, 0.14), (12, 0.06), (14, 0.16),
             (15, 0.12), (19, 0.08), (21, 0.14), (22, 0.20)
@@ -607,13 +638,12 @@ extension ListeningStatsCalculator {
         let trackWeights = [0.28, 0.22, 0.18, 0.14, 0.10, 0.08]
 
         var days: [String: DailyListeningRecord] = [:]
-        for offset in -29...0 {
-            let dayIndex = offset + 29
+        for (dayIndex, minutes) in dailyMinutes.enumerated() where minutes > 0 {
+            let offset = dayIndex - (dailyMinutes.count - 1)
             guard let date = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
             let key = dayKey(for: date, calendar: calendar)
-            if restDayIndices.contains(dayIndex) { continue }
 
-            let total = 2520.0 + Double((dayIndex * 173 + 41) % 4200)
+            let total = Double(minutes * 60)
             let spotifyWeight = 0.42 + Double(dayIndex % 5) * 0.03
             let appleWeight = 0.33 - Double(dayIndex % 3) * 0.02
             let neteaseWeight = max(0.05, 1.0 - spotifyWeight - appleWeight)
@@ -724,6 +754,8 @@ public final class ListeningStatsStore: ObservableObject {
 
     private var isDirty = false
     private var lastPersistenceTimestamp: Date?
+    /// Invalidates playback anchors only after an explicit clear succeeds on disk.
+    private(set) var clearGeneration = 0
 
     public init(storageURL: URL? = nil, calendar: Calendar = .current) {
         self.storageURL = storageURL ?? Self.defaultStorageURL
@@ -898,6 +930,7 @@ public final class ListeningStatsStore: ObservableObject {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: storageURL, options: .atomic)
             document = empty
+            clearGeneration &+= 1
             isDirty = false
             lastPersistenceTimestamp = Date()
             lastSaveError = nil

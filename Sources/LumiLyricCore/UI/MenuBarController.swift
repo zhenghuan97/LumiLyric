@@ -521,6 +521,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
             let floatingTitle = viewModel.themeStore.config.showFloatingWindow ? "隐藏桌面歌词" : "显示桌面歌词"
             for (title, action) in [(floatingTitle, #selector(toggleFloating)),
                                     ("切换点击穿透", #selector(toggleClickThrough)),
+                                    ("听歌统计…", #selector(openListeningStats)),
                                     ("设置", #selector(openSettings)),
                                     ("退出 LumiLyric", #selector(quit))] {
                 let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -534,6 +535,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
 
     @objc private func toggleFloating() { viewModel.themeStore.config.showFloatingWindow.toggle() }
     @objc private func toggleClickThrough() { viewModel.themeStore.config.floatingClickThrough.toggle() }
+    @objc private func openListeningStats() {
+        closePopover()
+        viewModel.onOpenSettingsSection?(SettingsTab.listeningStats.rawValue)
+    }
+
     @objc private func openSettings() {
         closePopover()
         viewModel.onOpenSettings?()
@@ -1156,6 +1162,11 @@ private struct PopoverHeader: View {
             Button("打开金句本…") {
                 onDismiss()
                 viewModel.onOpenSettingsSection?("quotes")
+            }
+
+            Button("听歌统计…") {
+                onDismiss()
+                viewModel.onOpenSettingsSection?(SettingsTab.listeningStats.rawValue)
             }
 
             Button("全屏沉浸歌词（⌃⌥F）") {

@@ -39,6 +39,7 @@ public final class ListeningSessionTracker {
     public static let trackPlayThresholdSeconds: TimeInterval = 15.0
 
     private let store: ListeningStatsStore
+    private var clearGeneration: Int
 
     private var lastRecordedTimestamp: Date?
     private var currentTrackKey: String?
@@ -47,6 +48,7 @@ public final class ListeningSessionTracker {
 
     public init(store: ListeningStatsStore) {
         self.store = store
+        clearGeneration = store.clearGeneration
     }
 
     public func ingest(
@@ -56,6 +58,13 @@ public final class ListeningSessionTracker {
         isDemoMode: Bool = false,
         now: Date = Date()
     ) {
+        // Never carry pre-clear time or an already-counted play into the new history.
+        if clearGeneration != store.clearGeneration {
+            clearGeneration = store.clearGeneration
+            lastRecordedTimestamp = nil
+            resetTrackTracking()
+        }
+
         // Demo mode (or a bundled demo track) must never pollute real statistics.
         if isDemoMode || track?.isDemo == true {
             lastRecordedTimestamp = nil

@@ -4,12 +4,15 @@ import Combine
 import QuartzCore
 import SwiftUI
 
+public typealias SettingsTab = SettingsSection
+
 public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case appearance
     case style
     case position
     case lyrics
     case quotes
+    case listeningStats
     case general
 
     public var id: String { rawValue }
@@ -21,6 +24,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .position: return "显示位置"
         case .lyrics: return "歌词与同步"
         case .quotes: return "金句本"
+        case .listeningStats: return "听歌统计"
         case .general: return "通用"
         }
     }
@@ -32,6 +36,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .position: return "macwindow"
         case .lyrics: return "music.note.list"
         case .quotes: return "bookmark.fill"
+        case .listeningStats: return "chart.bar.xaxis"
         case .general: return "gearshape.fill"
         }
     }
@@ -43,6 +48,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .position: return Color(red: 0.0, green: 0.478, blue: 1.0)       // #007AFF
         case .lyrics: return Color(red: 1.0, green: 0.584, blue: 0.0)         // #FF9500
         case .quotes: return Color(red: 0.95, green: 0.36, blue: 0.52)        // warm rose
+        case .listeningStats: return .indigo
         case .general: return Color(red: 0.557, green: 0.557, blue: 0.576)    // #8E8E93
         }
     }
@@ -275,6 +281,8 @@ public struct SettingsRootView: View {
                     lyricsSyncDetail
                 case .quotes:
                     quotesDetail
+                case .listeningStats:
+                    ListeningStatsView(store: viewModel.statsStore, isVisible: visibilityState.isVisible)
                 case .general:
                     generalDetail
                 }
