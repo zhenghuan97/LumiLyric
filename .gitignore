@@ -1,0 +1,33 @@
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserdata/
+*.xcuserstate
+
+# Local settings and signing material
+.DS_Store
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.cer
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+ExportOptions.plist
+
+# Packages and temporary files
+*.app/
+*.dmg
+*.pkg
+*.xcarchive/
+*.dSYM/
+*.iconset/
+*.log
+*.tmp
+*.swp
+*~
