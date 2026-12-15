@@ -6,25 +6,26 @@ struct ListeningChartScale {
     var maximum: Double { step * 4 }
 
     init(peak: Double) {
+        let peak = ListeningStatsLimits.bounded(peak)
         let steps: [Double] = [15, 30, 60, 120, 300, 600, 900, 1800, 2700, 3600, 7200, 10800, 21600]
         step = steps.first { $0 * 4 >= peak } ?? ceil(peak / 14400) * 3600
     }
 
     func fraction(_ seconds: Double) -> Double {
-        min(1, max(0, seconds / maximum))
+        ListeningStatsLimits.bounded(seconds / maximum, maximum: 1)
     }
 
     func label(_ tick: Int) -> String {
+        guard (1...4).contains(tick) else { return "0" }
         let seconds = step * Double(tick)
-        if tick == 0 { return "0" }
         if seconds < 60 { return "\(Int(seconds)) 秒" }
-        if seconds.truncatingRemainder(dividingBy: 3600) == 0 { return "\(Int(seconds / 3600)) 小时" }
+        if seconds >= 3600 { return String(format: "%g 小时", seconds / 3600) }
         return "\(Int(seconds / 60)) 分"
     }
 
     /// The entire day slot is selectable, even on a day with no playback.
     static func index(at x: CGFloat, width: CGFloat, count: Int) -> Int? {
-        guard count > 0, width > 0, x >= 0, x <= width else { return nil }
+        guard count > 0, width.isFinite, width > 0, x.isFinite, x >= 0, x <= width else { return nil }
         return min(count - 1, Int(x / width * CGFloat(count)))
     }
 
@@ -38,17 +39,17 @@ struct DailyListeningChart: View {
     private let points: [DailyBarPoint]
     private let scale: ListeningChartScale
     private let average: Double
-    private let cropped: Bool
+    private let averageLabel: String
     @State private var selected: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(series: [DailyBarPoint], selected: Int? = nil) {
-        cropped = series.count > 30
-        points = Array(series.suffix(30))
+    init(summary: ListeningStatsSummary, selected: Int? = nil) {
+        points = summary.dailySeries
         _selected = State(initialValue: selected)
         let seconds = points.map(\.totalSeconds)
         scale = ListeningChartScale(peak: seconds.max() ?? 0)
         average = seconds.reduce(0, +) / Double(max(1, points.count))
+        averageLabel = StatsText.average(summary, chart: true)
     }
 
     private var weekly: Bool { points.count <= 7 }
@@ -62,13 +63,10 @@ struct DailyListeningChart: View {
                 } else {
                     HStack(spacing: 6) {
                         StatsHeading(title: "每日听歌时长", icon: "chart.bar.fill", tint: .indigo)
-                        if cropped {
-                            Text("最近 30 天").foregroundStyle(.secondary)
-                        }
                         Spacer(minLength: 0)
                         DashedLine().stroke(.indigo, style: StrokeStyle(lineWidth: 1.3, dash: [4, 3]))
                             .frame(width: 18, height: 1)
-                        Text("日均 \(StatsText.duration(average))")
+                        Text(averageLabel)
                             .foregroundStyle(Color.statsInk).fontWeight(.medium)
                     }
                     .font(.system(size: 11))
@@ -79,7 +77,7 @@ struct DailyListeningChart: View {
             .padding(.bottom, 11)
 
             GeometryReader { proxy in
-                let width = max(0, proxy.size.width - 48)
+                let width = max(0, proxy.size.width - 54)
                 let height = proxy.size.height - (weekly ? 39 : 24)
                 let slot = width / CGFloat(max(1, points.count))
                 ZStack(alignment: .topLeading) {
@@ -156,14 +154,14 @@ struct DailyListeningChart: View {
                 .frame(width: width, height: 1)
                 .offset(y: y)
             Text(scale.label(tick)).font(.system(size: 10.5)).foregroundStyle(.secondary)
-                .frame(width: 48, alignment: .trailing)
-                .position(x: width + 24, y: y)
+                .frame(width: 54, alignment: .trailing)
+                .position(x: width + 27, y: y)
         }
     }
 
-    private func description(_ point: DailyBarPoint) -> String {
+    func description(_ point: DailyBarPoint) -> String {
         let date = point.shortDateLabel.replacingOccurrences(of: "/", with: "月") + "日"
-        return "\(date) \(point.weekdayLabel) · \(StatsText.duration(point.totalSeconds)) · \(point.trackPlayCount) 首"
+        return "\(date) \(point.weekdayLabel) · \(StatsText.duration(point.totalSeconds)) · \(StatsText.playCount(point.trackPlayCount))"
     }
 
     private func tooltip(_ point: DailyBarPoint) -> some View {

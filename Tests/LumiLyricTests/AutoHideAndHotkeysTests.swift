@@ -95,7 +95,10 @@ final class AutoHideAndHotkeysTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let vm = LyricsViewModel(themeStore: ThemeStore(userDefaults: defaults, saveDebounceInterval: 0))
+        let vm = LyricsViewModel(
+            themeStore: ThemeStore(userDefaults: defaults, saveDebounceInterval: 0),
+            statsStore: temporaryStatsStore()
+        )
         vm.setFrontmostAppBundleIDForTesting("us.zoom.xos")
         XCTAssertFalse(vm.isSuppressedByExcludedApp)
 

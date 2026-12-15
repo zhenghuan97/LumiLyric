@@ -76,7 +76,7 @@ final class QuotesAndLoopTests: XCTestCase {
         let store = LyricQuotesStore(storageURL: file.appendingPathComponent("quotes.json"))
         XCTAssertFalse(store.add(text: "Line", trackTitle: "Title", artist: "Artist"))
         XCTAssertTrue(store.quotes.isEmpty)
-        let model = LyricsViewModel(quotesStore: store)
+        let model = LyricsViewModel(quotesStore: store, statsStore: temporaryStatsStore())
         defer { model.stop() }
         XCTAssertFalse(model.saveQuote(line: LyricLine(startTime: 1, endTime: 2, text: "Line")))
         XCTAssertTrue(model.statusMessage?.contains("保存失败") == true)
@@ -105,7 +105,10 @@ final class QuotesAndLoopTests: XCTestCase {
             .appendingPathComponent("lumilyric-vm-quotes-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: tmpFile) }
 
-        let vm = LyricsViewModel(quotesStore: LyricQuotesStore(storageURL: tmpFile))
+        let vm = LyricsViewModel(
+            quotesStore: LyricQuotesStore(storageURL: tmpFile),
+            statsStore: temporaryStatsStore()
+        )
         vm.isDemoMode = true
 
         let targetLine = LyricLine(startTime: 10.0, endTime: 14.0, text: "Repeat this line", translation: "循环这一句")

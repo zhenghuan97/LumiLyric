@@ -37,7 +37,11 @@ final class ImmersiveFullscreenTests: XCTestCase {
         let store = ThemeStore(userDefaults: defaults, saveDebounceInterval: 0)
         store.config.showMenuBarLyrics = true
         store.config.excludedAppBundleIDs = ["us.zoom.xos"]
-        let vm = LyricsViewModel(themeStore: store, audioDeviceManager: AudioDeviceManager(backend: SimulatedAudioBackend()))
+        let vm = LyricsViewModel(
+            themeStore: store,
+            audioDeviceManager: AudioDeviceManager(backend: SimulatedAudioBackend()),
+            statsStore: temporaryStatsStore()
+        )
         vm.isDemoMode = true
         let controller = ImmersiveFullscreenController(viewModel: vm)
 

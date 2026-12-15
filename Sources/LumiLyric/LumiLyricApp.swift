@@ -5,7 +5,7 @@ import LumiLyricCore
 
 @MainActor
 final class LumiLyricAppDelegate: NSObject, NSApplicationDelegate {
-    private let viewModel = LyricsViewModel()
+    private let viewModel: LyricsViewModel
     private var floatingController: FloatingLyricsController?
     private var menuBarController: MenuBarController?
     private var notchController: NotchPillController?
@@ -14,7 +14,8 @@ final class LumiLyricAppDelegate: NSObject, NSApplicationDelegate {
     private let hotKeyManager = GlobalHotKeyManager()
     private var cancellables = Set<AnyCancellable>()
 
-    init(menuBarController: MenuBarController? = nil) {
+    init(viewModel: LyricsViewModel, menuBarController: MenuBarController? = nil) {
+        self.viewModel = viewModel
         self.menuBarController = menuBarController
         super.init()
     }
@@ -158,7 +159,7 @@ enum LumiLyricEntry {
     @MainActor
     static func main() {
         let app = NSApplication.shared
-        let delegate = LumiLyricAppDelegate()
+        let delegate = LumiLyricAppDelegate(viewModel: LyricsViewModel())
         app.delegate = delegate
         withExtendedLifetime(delegate) {
             app.run()

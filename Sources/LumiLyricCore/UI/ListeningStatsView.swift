@@ -22,9 +22,10 @@ enum StatsText {
     }
 
     static func duration(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "—" }
         guard seconds > 0 else { return "0 分钟" }
         guard seconds >= 60 else { return "< 1 分钟" }
-        let minutes = Int(seconds / 60)
+        guard let minutes = Int(exactly: (seconds / 60).rounded(.down)) else { return "—" }
         guard minutes >= 60 else { return "\(minutes) 分钟" }
         let hours = "\(minutes / 60) 小时"
         return minutes % 60 == 0 ? hours : "\(hours) \(minutes % 60) 分"
@@ -33,7 +34,17 @@ enum StatsText {
     static func comparison(today: Double, yesterday: Double) -> String {
         let delta = today - yesterday
         guard abs(delta) >= 60 else { return "与昨日持平" }
-        return "较昨日 " + (delta > 0 ? "+" : "少 ") + duration(abs(delta))
+        return "较昨日 " + (delta > 0 ? "+" : "-") + duration(abs(delta))
+    }
+
+    static func playCount(_ count: Int) -> String { "\(count) 次" }
+
+    static func average(_ summary: ListeningStatsSummary, chart: Bool) -> String {
+        if summary.hasEarlierHistory && chart {
+            let total = summary.dailySeries.reduce(0) { $0 + $1.totalSeconds }
+            return "近 30 天日均 " + duration(total / Double(max(1, summary.dailySeries.count)))
+        }
+        return (summary.hasEarlierHistory ? "区间日均 " : "日均 ") + duration(summary.rangeDailyAverageSeconds)
     }
 
     /// Give leftover percentage points to the largest fractional remainders.
@@ -44,15 +55,14 @@ enum StatsText {
         let extras = Int(items.map(remainder).reduce(0, +).rounded())
         let roundedUp = items.sorted { remainder($0) > remainder($1) }.prefix(extras)
         let percent = Int(item.ratio * 100) + (roundedUp.contains(item) ? 1 : 0)
+        if percent == 100 && items.contains(where: { $0.id != item.id && $0.ratio > 0 }) { return "99%" }
         return percent == 0 && item.ratio > 0 ? "<1%" : "\(percent)%"
     }
 
-    static func dates(_ days: [DailyBarPoint]) -> String {
-        guard let first = days.first, let last = days.last else { return "" }
-        func label(_ day: DailyBarPoint) -> String {
-            day.dayKey.replacingOccurrences(of: "-", with: ".")
-        }
-        return first.id == last.id ? label(first) : "\(label(first)) – \(label(last))"
+    static func dates(_ summary: ListeningStatsSummary) -> String {
+        guard let first = summary.rangeStartDayKey, let last = summary.dailySeries.last?.dayKey else { return "" }
+        let range = first == last ? first : "\(first) – \(last)"
+        return range.replacingOccurrences(of: "-", with: ".")
     }
 }
 
@@ -77,6 +87,7 @@ extension MusicPlayerSource {
 struct ListeningStatsState: Equatable {
     var range = StatsRange.week7
     var isPreview = false
+    var canManageRecords: Bool { !isPreview }
 
     @MainActor
     func summary(store: ListeningStatsStore, now: Date = Date()) -> ListeningStatsSummary {
@@ -89,6 +100,24 @@ struct ListeningStatsState: Equatable {
     }
 }
 
+enum ListeningStatsAlert: Equatable {
+    case confirmClear
+    case failure(String)
+
+    var title: String { self == .confirmClear ? "清空全部听歌记录？" : "操作失败" }
+    var message: String {
+        switch self {
+        case .confirmClear: "所有日期的听歌时长、曲目和排行榜都会被删除，无法撤销。建议先导出 JSON 备份。"
+        case .failure(let message): message
+        }
+    }
+
+    @MainActor
+    static func clearRecords(in store: ListeningStatsStore) -> Self? {
+        store.clearAll() ? nil : .failure(store.lastSaveError ?? "清空失败，原有记录已保留。")
+    }
+}
+
 struct ListeningStatsView: View {
     @ObservedObject var store: ListeningStatsStore
     let isVisible: Bool
@@ -96,8 +125,7 @@ struct ListeningStatsView: View {
     @State private var selection = ListeningStatsState()
     @State private var summary = ListeningStatsSummary()
     @State private var report: ListeningReport?
-    @State private var confirmingClear = false
-    @State private var errorMessage: String?
+    @State private var alert: ListeningStatsAlert?
 
     var body: some View {
         ScrollView {
@@ -105,7 +133,7 @@ struct ListeningStatsView: View {
                 selection: $selection, summary: summary, hasRecords: !store.days.isEmpty,
                 warning: selection.isPreview ? nil : store.lastSaveError ?? store.loadWarning,
                 share: { report = ListeningReport(store: store, selection: selection) },
-                export: exportJSON, clear: { confirmingClear = true }
+                export: exportJSON, clear: { alert = .confirmClear }
             )
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
@@ -117,21 +145,21 @@ struct ListeningStatsView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh() }
         .sheet(item: $report) { ListeningReportPreview(report: $0) }
-        .alert("清空全部听歌记录？", isPresented: $confirmingClear) {
-            Button("取消", role: .cancel) {}
-            Button("清空记录", role: .destructive) {
-                if !store.clearAll() {
-                    errorMessage = store.lastSaveError ?? "清空失败，原有记录已保留。"
+        .alert(alert?.title ?? "", isPresented: Binding(
+            get: { alert != nil }, set: { if !$0 { alert = nil } }
+        ), presenting: alert) { current in
+            switch current {
+            case .confirmClear:
+                Button("取消", role: .cancel) {}
+                Button("清空记录", role: .destructive) {
+                    // Dismiss the confirmation before presenting a possible write error.
+                    alert = nil
+                    DispatchQueue.main.async { alert = .clearRecords(in: store) }
                 }
+            case .failure:
+                Button("好", role: .cancel) {}
             }
-        } message: {
-            Text("所有日期的听歌时长、曲目和排行榜都会被删除，无法撤销。建议先导出 JSON 备份。")
-        }
-        .alert("操作失败", isPresented: Binding(
-            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: { Text(errorMessage ?? "") }
+        } message: { Text($0.message) }
     }
 
     private func refresh() {
@@ -147,11 +175,11 @@ struct ListeningStatsView: View {
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             guard let data = store.exportJSONData() else {
-                errorMessage = "无法将听歌记录转换为 JSON，请稍后重试。"
+                alert = .failure("无法将听歌记录转换为 JSON，请稍后重试。")
                 return
             }
             do { try data.write(to: url, options: .atomic) }
-            catch { errorMessage = "导出失败，\(error.localizedDescription)" }
+            catch { alert = .failure("导出失败，\(error.localizedDescription)") }
         }
     }
 }
@@ -179,7 +207,7 @@ struct ListeningStatsDashboard: View {
                 emptyCard
             } else {
                 metrics
-                DailyListeningChart(series: summary.dailySeries)
+                DailyListeningChart(summary: summary)
                     .id(selection.range)
                     .statsCard()
                 HStack(alignment: .top, spacing: 12) {
@@ -228,7 +256,7 @@ struct ListeningStatsDashboard: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .buttonStyle(StatsButtonStyle())
-                .disabled(selection.isPreview)
+                .disabled(!selection.canManageRecords)
                 .help(selection.isPreview ? "退出示例后可管理真实记录" : "导出 JSON 或清空记录")
                 .accessibilityLabel("管理听歌记录")
             }
@@ -263,7 +291,7 @@ struct ListeningStatsDashboard: View {
                 if selection.isPreview {
                     StatsPill(title: "示例预览 · 不影响真实记录", icon: "sparkles")
                 } else if !empty {
-                    Text(StatsText.dates(summary.dailySeries))
+                    Text(StatsText.dates(summary))
                         .font(LL.Typography.caption).foregroundStyle(.secondary)
                 }
             }
@@ -303,11 +331,13 @@ struct ListeningStatsDashboard: View {
                    highlighted: true)
             Metric(title: "区间累计", icon: "clock.fill", tint: .blue,
                    value: StatsText.duration(summary.rangeTotalSeconds),
-                   detail: "日均 \(StatsText.duration(summary.rangeDailyAverageSeconds))")
+                   detail: StatsText.average(summary, chart: false))
             Metric(title: "连续听歌", icon: "flame.fill", tint: summary.currentStreakDays > 0 ? .orange : .secondary,
                    value: "\(summary.currentStreakDays) 天", detail: "最长 \(summary.longestStreakDays) 天")
-            Metric(title: "听过曲目", icon: "music.note.list", tint: .pink,
-                   value: "\(summary.rangeTrackCount) 首", detail: "今日 \(summary.todayTrackCount) 首")
+                .help("单日听歌满 1 分钟计入连续天数")
+            Metric(title: "播放次数", icon: "music.note.list", tint: .pink,
+                   value: StatsText.playCount(summary.rangeTrackCount),
+                   detail: "今日 " + StatsText.playCount(summary.todayTrackCount))
                 .help("统计有效播放次数，重复播放也会计入。")
         }
     }
@@ -391,7 +421,7 @@ struct StatsHeading: View {
     }
 }
 
-private struct StatsPill: View {
+struct StatsPill: View {
     let title: String
     let icon: String
 

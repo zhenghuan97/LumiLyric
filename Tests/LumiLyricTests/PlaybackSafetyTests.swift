@@ -34,7 +34,8 @@ final class PlaybackSafetyTests: XCTestCase {
             themeStore: ThemeStore(userDefaults: defaults, saveDebounceInterval: 0),
             lyricsService: LyricsService(cacheDirectory: cache, sessionConfiguration: config),
             audioDeviceManager: AudioDeviceManager(backend: backend),
-            quotesStore: LyricQuotesStore(storageURL: cache.appendingPathComponent("quotes.json"))
+            quotesStore: LyricQuotesStore(storageURL: cache.appendingPathComponent("quotes.json")),
+            statsStore: temporaryStatsStore()
         )
         // Do not start real player bridges. Only inject snapshots and observe pause requests.
         model.sleepTimer.onTriggerPause = {}
@@ -208,7 +209,10 @@ final class PlaybackSafetyTests: XCTestCase {
     @MainActor
     func testDemoChangeEndAndExitCleanUpTimerAndLoop() async throws {
         let backend = SimulatedAudioBackend()
-        let model = LyricsViewModel(audioDeviceManager: AudioDeviceManager(backend: backend))
+        let model = LyricsViewModel(
+            audioDeviceManager: AudioDeviceManager(backend: backend),
+            statsStore: temporaryStatsStore()
+        )
         defer { model.stop() }
         model.isDemoMode = true
         model.toggleLoop(line: DemoTrackProvider.document.lines[2])

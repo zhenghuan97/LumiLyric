@@ -103,7 +103,10 @@ final class SleepTimerAndModesTests: XCTestCase {
 
     @MainActor
     func testViewModelPlaybackModesAndQuickSleepCycle() {
-        let vm = LyricsViewModel(audioDeviceManager: AudioDeviceManager(backend: SimulatedAudioBackend()))
+        let vm = LyricsViewModel(
+            audioDeviceManager: AudioDeviceManager(backend: SimulatedAudioBackend()),
+            statsStore: temporaryStatsStore()
+        )
         vm.isDemoMode = true
 
         XCTAssertFalse(vm.isShuffling)

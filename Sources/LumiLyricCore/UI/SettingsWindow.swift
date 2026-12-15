@@ -93,6 +93,14 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     public func showWindow(sectionRawValue: String? = nil) {
         NSApp.activate(ignoringOtherApps: true)
+        let win = prepareWindow(sectionRawValue: sectionRawValue)
+        if win.isMiniaturized { win.deminiaturize(nil) }
+        win.makeKeyAndOrderFront(nil)
+        refreshVisibility()
+    }
+
+    /// Route both initial and subsequent navigation before the window comes onscreen.
+    func prepareWindow(sectionRawValue: String?) -> NSWindow {
         if sectionRawValue == "lyrics-search" {
             navigationState.selection = .lyrics
             navigationState.searchFocusRequest += 1
@@ -101,12 +109,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
             navigationState.selection = target
         }
 
-        if let existing = window {
-            if existing.isMiniaturized { existing.deminiaturize(nil) }
-            existing.makeKeyAndOrderFront(nil)
-            refreshVisibility()
-            return
-        }
+        if let window { return window }
 
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 760, height: 540),
@@ -138,8 +141,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
             .sink { [weak self] _ in self?.refreshVisibility() }
             .store(in: &cancellables)
 
-        win.makeKeyAndOrderFront(nil)
-        refreshVisibility()
+        return win
     }
 
     public func closeWindow() {

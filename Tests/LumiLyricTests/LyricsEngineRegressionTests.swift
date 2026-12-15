@@ -102,7 +102,10 @@ final class LyricsEngineRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempCache) }
 
         let store = ThemeStore(userDefaults: defaults)
-        let vm = LyricsViewModel(themeStore: store, lyricsService: LyricsService(cacheDirectory: tempCache))
+        let vm = LyricsViewModel(
+            themeStore: store, lyricsService: LyricsService(cacheDirectory: tempCache),
+            statsStore: temporaryStatsStore()
+        )
 
         // Start in Demo mode so a real LyricDocument is populated
         vm.isDemoMode = true
@@ -143,7 +146,7 @@ final class LyricsEngineRegressionTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let vm = LyricsViewModel(themeStore: ThemeStore(userDefaults: defaults))
+        let vm = LyricsViewModel(themeStore: ThemeStore(userDefaults: defaults), statsStore: temporaryStatsStore())
         vm.isDemoMode = true
         vm.seek(to: DemoTrackProvider.document.lines[0].startTime + 0.1)
         vm.nextTrack()

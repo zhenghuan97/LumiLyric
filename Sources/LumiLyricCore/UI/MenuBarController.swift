@@ -536,7 +536,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
     @objc private func toggleFloating() { viewModel.themeStore.config.showFloatingWindow.toggle() }
     @objc private func toggleClickThrough() { viewModel.themeStore.config.floatingClickThrough.toggle() }
     @objc private func openListeningStats() {
-        closePopover()
+        Self.showListeningStats(for: viewModel, dismiss: closePopover)
+    }
+
+    static func showListeningStats(for viewModel: LyricsViewModel, dismiss: () -> Void) {
+        dismiss()
         viewModel.onOpenSettingsSection?(SettingsTab.listeningStats.rawValue)
     }
 
@@ -1165,8 +1169,7 @@ private struct PopoverHeader: View {
             }
 
             Button("听歌统计…") {
-                onDismiss()
-                viewModel.onOpenSettingsSection?(SettingsTab.listeningStats.rawValue)
+                MenuBarController.showListeningStats(for: viewModel, dismiss: onDismiss)
             }
 
             Button("全屏沉浸歌词（⌃⌥F）") {

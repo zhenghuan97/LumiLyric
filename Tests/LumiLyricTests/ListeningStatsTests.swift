@@ -1090,6 +1090,100 @@ final class ListeningStatsTests: XCTestCase {
         XCTAssertTrue(record.topArtists.isEmpty)
     }
 
+    func testAllTimeSummarizesSparseHistoryWithoutFillingMillenniaOfDays() throws {
+        let calendar = makeCalendar()
+        let now = makeDate(2026, 12, 15, 12, 0, 0, calendar: calendar)
+        let old = "0001-01-01"
+        let today = "2026-12-15"
+        let track = TrackListeningStat(trackKey: "song", title: "Song", artist: "Artist", album: "",
+                                       source: .spotify, seconds: 300, playCount: 3)
+        let document = ListeningStatsDocument(days: [
+            old: DailyListeningRecord(dayKey: old, totalSeconds: 300, trackPlayCount: 3,
+                secondsBySource: ["spotify": 300], secondsByHour: [15: 300],
+                topTracks: ["song": track], topArtists: ["Artist": 300]),
+            today: DailyListeningRecord(dayKey: today, totalSeconds: 120, trackPlayCount: 1,
+                secondsBySource: ["appleMusic": 120], secondsByHour: [9: 120]),
+            "2026-12-16": DailyListeningRecord(dayKey: "2026-12-16", totalSeconds: 900),
+            "2026-02-31": DailyListeningRecord(dayKey: "2026-02-31", totalSeconds: 900)
+        ])
+        let all = ListeningStatsCalculator.summary(from: document, calendar: calendar, range: .all, now: now)
+        XCTAssertEqual(all.rangeStartDayKey, old)
+        XCTAssertGreaterThan(all.rangeDayCount, 730_000)
+        XCTAssertEqual(all.rangeTotalSeconds, 420)
+        XCTAssertEqual(all.rangeTrackCount, 4)
+        XCTAssertEqual(all.rangeDailyAverageSeconds, 420 / Double(all.rangeDayCount))
+        XCTAssertEqual(all.dailySeries.count, 30)
+        XCTAssertEqual(all.dailySeries.first?.dayKey, "2026-11-16")
+        XCTAssertEqual(all.dailySeries.last?.dayKey, today)
+        XCTAssertEqual(all.dailySeries.map(\.totalSeconds).reduce(0, +), 120)
+        XCTAssertEqual(all.sourceBreakdown.map(\.seconds), [300, 120])
+        XCTAssertEqual(all.hourlyDistribution[15], 300)
+        XCTAssertEqual(all.hourlyDistribution[9], 120)
+        XCTAssertEqual(all.topArtists.first?.seconds, 300)
+        XCTAssertEqual(all.topTracks, [track])
+        XCTAssertEqual(all.longestStreakDays, 1)
+        XCTAssertEqual(all.currentStreakDays, 1)
+        let week = ListeningStatsCalculator.summary(from: document, calendar: calendar, range: .week7, now: now)
+        XCTAssertEqual(week.rangeTotalSeconds, 120)
+        XCTAssertTrue(week.topTracks.isEmpty)
+    }
+
+    func testDecodeBoundsHugeCountsAndSecondsAtEveryLevel() throws {
+        let input = """
+        {"schemaVersion":1e300,"days":{"2026-12-15":{
+          "dayKey":"2026-12-15","totalSeconds":1e300,"trackPlayCount":1e300,
+          "secondsBySource":{"spotify":1e300,"appleMusic":-1,"neteaseMusic":1e300},
+          "secondsByHour":{"0":1e300,"3":-1,"24":10},
+          "topArtists":{"Artist":1e300,"Other":-1},
+          "topTracks":{"id":{"trackKey":"id","title":"Song","artist":"Artist","album":"",
+            "source":"spotify","seconds":1e300,"playCount":1e300}}
+        }}}
+        """
+        let doc = try JSONDecoder().decode(ListeningStatsDocument.self, from: Data(input.utf8))
+        XCTAssertEqual(doc.schemaVersion, 65_535)
+        let day = try XCTUnwrap(doc.days["2026-12-15"])
+        let limit = ListeningStatsLimits.dailySeconds
+        XCTAssertEqual(day.totalSeconds, limit)
+        XCTAssertEqual(day.trackPlayCount, Int(limit))
+        XCTAssertEqual(day.secondsBySource["spotify"], limit)
+        XCTAssertEqual(day.secondsBySource["appleMusic"], 0)
+        XCTAssertEqual(day.secondsByHour, [0: ListeningStatsLimits.hourlySeconds, 3: 0])
+        XCTAssertEqual(day.topArtists, ["Artist": limit, "Other": 0])
+        XCTAssertEqual(day.topTracks["id"]?.seconds, limit)
+        XCTAssertEqual(day.topTracks["id"]?.playCount, Int(limit))
+        let calendar = makeCalendar()
+        let now = makeDate(2026, 12, 15, 12, 0, 0, calendar: calendar)
+        let all = ListeningStatsCalculator.summary(from: doc, calendar: calendar, range: .all, now: now)
+        XCTAssertEqual(all.sourceBreakdown.map(\.ratio), [0.5, 0.5])
+        XCTAssertEqual(try JSONDecoder().decode(ListeningStatsDocument.self, from: JSONEncoder().encode(doc)), doc)
+    }
+
+    func testDecodeNonFiniteAndNegativeValuesAsZero() throws {
+        let input = """
+        {"schemaVersion":-1,"days":{"2026-12-15":{
+          "dayKey":"2026-12-15","totalSeconds":"Infinity","trackPlayCount":-10,
+          "secondsBySource":{"spotify":"NaN"},"secondsByHour":{"0":"-Infinity"},
+          "topArtists":{"Artist":"NaN"},
+          "topTracks":{"id":{"trackKey":"id","title":"Song","artist":"Artist","album":"",
+            "source":"spotify","seconds":-1e300,"playCount":"Infinity"}}
+        }}}
+        """
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(
+            positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"
+        )
+        let doc = try decoder.decode(ListeningStatsDocument.self, from: Data(input.utf8))
+        XCTAssertEqual(doc.schemaVersion, 1)
+        let day = try XCTUnwrap(doc.days["2026-12-15"])
+        XCTAssertEqual(day.totalSeconds, 0)
+        XCTAssertEqual(day.trackPlayCount, 0)
+        XCTAssertEqual(day.secondsBySource, ["spotify": 0])
+        XCTAssertEqual(day.secondsByHour, [0: 0])
+        XCTAssertEqual(day.topArtists, ["Artist": 0])
+        XCTAssertEqual(day.topTracks["id"]?.seconds, 0)
+        XCTAssertEqual(day.topTracks["id"]?.playCount, 0)
+    }
+
     // MARK: 11. Peak Hour Labels & Summary Math
 
     func testPeakHourRangeLabelsCoverAllNamedWindows() {

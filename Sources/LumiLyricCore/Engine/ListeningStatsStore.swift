@@ -3,6 +3,24 @@ import Foundation
 
 // MARK: - Persisted Models
 
+/// Generous file limits allow a full day per supported source, including clock changes.
+enum ListeningStatsLimits {
+    static let hourlySeconds = 3_600.0 * Double(MusicPlayerSource.allCases.count)
+    static let dailySeconds = 24 * hourlySeconds
+
+    static func bounded(_ value: Double, maximum: Double = dailySeconds) -> Double {
+        value.isFinite ? min(max(0, value), maximum) : 0
+    }
+}
+
+private extension KeyedDecodingContainer {
+    /// Decode as a Double first so even a JSON count like 1e300 is bounded before conversion.
+    func boundedCount(_ key: Key, maximum: Double = ListeningStatsLimits.dailySeconds) throws -> Int {
+        let value = try decodeIfPresent(Double.self, forKey: key) ?? 0
+        return Int(ListeningStatsLimits.bounded(value, maximum: maximum))
+    }
+}
+
 /// Aggregated listening statistics for a single normalized track inside one day.
 public struct TrackListeningStat: Codable, Sendable, Equatable, Identifiable {
     public let trackKey: String
@@ -14,6 +32,19 @@ public struct TrackListeningStat: Codable, Sendable, Equatable, Identifiable {
     public var playCount: Int
 
     public var id: String { trackKey }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            trackKey: try container.decode(String.self, forKey: .trackKey),
+            title: try container.decode(String.self, forKey: .title),
+            artist: try container.decode(String.self, forKey: .artist),
+            album: try container.decode(String.self, forKey: .album),
+            source: try container.decode(MusicPlayerSource.self, forKey: .source),
+            seconds: ListeningStatsLimits.bounded(try container.decodeIfPresent(Double.self, forKey: .seconds) ?? 0),
+            playCount: try container.boundedCount(.playCount)
+        )
+    }
 
     public init(
         trackKey: String,
@@ -83,12 +114,17 @@ public struct DailyListeningRecord: Codable, Sendable, Equatable, Identifiable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.dayKey = try container.decode(String.self, forKey: .dayKey)
-        self.totalSeconds = max(0, try container.decodeIfPresent(Double.self, forKey: .totalSeconds) ?? 0)
-        self.trackPlayCount = max(0, try container.decodeIfPresent(Int.self, forKey: .trackPlayCount) ?? 0)
-        self.secondsBySource = try container.decodeIfPresent([String: Double].self, forKey: .secondsBySource) ?? [:]
-        self.secondsByHour = try container.decodeIfPresent([Int: Double].self, forKey: .secondsByHour) ?? [:]
+        self.totalSeconds = ListeningStatsLimits.bounded(try container.decodeIfPresent(Double.self, forKey: .totalSeconds) ?? 0)
+        self.trackPlayCount = try container.boundedCount(.trackPlayCount)
+        let sources = try container.decodeIfPresent([String: Double].self, forKey: .secondsBySource) ?? [:]
+        self.secondsBySource = sources.mapValues { ListeningStatsLimits.bounded($0) }
+        let hours = try container.decodeIfPresent([Int: Double].self, forKey: .secondsByHour) ?? [:]
+        self.secondsByHour = hours.filter { (0...23).contains($0.key) }.mapValues {
+            ListeningStatsLimits.bounded($0, maximum: ListeningStatsLimits.hourlySeconds)
+        }
         self.topTracks = try container.decodeIfPresent([String: TrackListeningStat].self, forKey: .topTracks) ?? [:]
-        self.topArtists = try container.decodeIfPresent([String: Double].self, forKey: .topArtists) ?? [:]
+        let artists = try container.decodeIfPresent([String: Double].self, forKey: .topArtists) ?? [:]
+        self.topArtists = artists.mapValues { ListeningStatsLimits.bounded($0) }
     }
 }
 
@@ -113,8 +149,7 @@ public struct ListeningStatsDocument: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
-            ?? ListeningStatsDocument.currentSchemaVersion
+        self.schemaVersion = max(Self.currentSchemaVersion, try container.boundedCount(.schemaVersion, maximum: 65_535))
         self.days = try container.decodeIfPresent([String: DailyListeningRecord].self, forKey: .days) ?? [:]
     }
 }
@@ -176,7 +211,7 @@ public struct SourceBreakdownItem: Sendable, Equatable, Identifiable {
     public init(source: MusicPlayerSource, seconds: Double, ratio: Double) {
         self.source = source
         self.seconds = max(0, seconds)
-        self.ratio = min(max(ratio, 0), 1)
+        self.ratio = ListeningStatsLimits.bounded(ratio, maximum: 1)
     }
 }
 
@@ -207,7 +242,11 @@ public struct ListeningStatsSummary: Sendable, Equatable {
     public let rangeTrackCount: Int
     public let currentStreakDays: Int
     public let longestStreakDays: Int
+    public let rangeStartDayKey: String?
+    public let rangeDayCount: Int
+    /// Only the latest 30 calendar days are materialized, even for all-time reports.
     public let dailySeries: [DailyBarPoint]
+    public var hasEarlierHistory: Bool { rangeDayCount > dailySeries.count }
     public let sourceBreakdown: [SourceBreakdownItem]
     public let hourlyDistribution: [Double]
     public let peakHourRangeLabel: String
@@ -223,6 +262,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
         rangeTrackCount: Int = 0,
         currentStreakDays: Int = 0,
         longestStreakDays: Int = 0,
+        rangeStartDayKey: String? = nil,
+        rangeDayCount: Int? = nil,
         dailySeries: [DailyBarPoint] = [],
         sourceBreakdown: [SourceBreakdownItem] = [],
         hourlyDistribution: [Double] = Array(repeating: 0, count: 24),
@@ -238,6 +279,8 @@ public struct ListeningStatsSummary: Sendable, Equatable {
         self.rangeTrackCount = max(0, rangeTrackCount)
         self.currentStreakDays = max(0, currentStreakDays)
         self.longestStreakDays = max(0, longestStreakDays)
+        self.rangeStartDayKey = rangeStartDayKey ?? dailySeries.first?.dayKey
+        self.rangeDayCount = rangeDayCount ?? dailySeries.count
         self.dailySeries = dailySeries
         self.sourceBreakdown = sourceBreakdown
         self.hourlyDistribution = hourlyDistribution
@@ -278,16 +321,17 @@ enum ListeningStatsCalculator {
 
     static func date(fromDayKey key: String, calendar: Calendar) -> Date? {
         let parts = key.split(separator: "-")
-        guard parts.count == 3,
-              let year = Int(parts[0]),
-              let month = Int(parts[1]),
-              let day = Int(parts[2]) else { return nil }
+        guard key.utf8.count == 10, parts.count == 3,
+              let year = Int(parts[0]), (1...9999).contains(year),
+              let month = Int(parts[1]), (1...13).contains(month),
+              let day = Int(parts[2]), (1...31).contains(day) else { return nil }
         var components = DateComponents()
         components.year = year
         components.month = month
         components.day = day
         components.timeZone = calendar.timeZone
-        return calendar.date(from: components).map { calendar.startOfDay(for: $0) }
+        guard let date = calendar.date(from: components), dayKey(for: date, calendar: calendar) == key else { return nil }
+        return calendar.startOfDay(for: date)
     }
 
     static func summary(
@@ -316,92 +360,76 @@ enum ListeningStatsCalculator {
         let yesterdaySeconds = max(0, yesterdayRecord?.totalSeconds ?? 0)
         let todayTrackCount = max(0, todayRecord?.trackPlayCount ?? 0)
 
-        var seriesStart: Date?
+        let rollingStart: Date?
         switch period {
         case .today:
-            seriesStart = today
-        case .range(.week7):
-            seriesStart = calendar.date(byAdding: .day, value: -6, to: today) ?? today
-        case .range(.days30):
-            seriesStart = calendar.date(byAdding: .day, value: -29, to: today) ?? today
-        case .range(.all):
-            let earliest = document.days.keys
-                .compactMap { date(fromDayKey: $0, calendar: calendar) }
-                .min()
-            if let earliest {
-                seriesStart = earliest <= today ? earliest : today
-            } else {
-                seriesStart = nil
-            }
+            rollingStart = today
+        case .range(let range):
+            rollingStart = range.rollingDayCount.flatMap { calendar.date(byAdding: .day, value: 1 - $0, to: today) }
         }
 
-        var series: [DailyBarPoint] = []
+        var rangeStart = rollingStart
         var rangeTotalSeconds: Double = 0
         var rangeTrackCount = 0
         var sourceTotals: [String: Double] = [:]
         var hourly = [Double](repeating: 0, count: 24)
         var artistTotals: [String: Double] = [:]
         var trackTotals: [String: TrackListeningStat] = [:]
+        var qualifyingDates: [Date] = []
 
-        if let seriesStart {
-            var cursor = seriesStart
-            var safety = 0
-            while cursor <= today && safety < 100_000 {
-                safety += 1
-                let key = dayKey(for: cursor, calendar: calendar)
-                let record = document.days[key]
-                let seconds = max(0, record?.totalSeconds ?? 0)
-                let playCount = max(0, record?.trackPlayCount ?? 0)
-                let bySource = record?.secondsBySource ?? [:]
-
-                series.append(DailyBarPoint(
-                    dayKey: key,
-                    date: cursor,
-                    weekdayLabel: weekdayLabel(for: cursor, calendar: calendar),
-                    shortDateLabel: shortDateLabel(for: cursor, calendar: calendar),
-                    totalSeconds: seconds,
-                    trackPlayCount: playCount,
-                    secondsBySource: bySource
-                ))
-
-                rangeTotalSeconds += seconds
-                rangeTrackCount += playCount
-
-                for (rawSource, value) in bySource {
-                    sourceTotals[rawSource, default: 0] += max(0, value)
+        // Visit only recorded days. Gaps count towards the average, but never allocate
+        // per-day objects outside the visible window, even for a very old first record.
+        for (key, record) in document.days {
+            guard let date = date(fromDayKey: key, calendar: calendar), date <= today else { continue }
+            if record.totalSeconds >= ListeningStatsSummary.qualifyingDayThresholdSeconds {
+                qualifyingDates.append(date)
+            }
+            if let rollingStart, date < rollingStart { continue }
+            rangeStart = min(date, rangeStart ?? date)
+            rangeTotalSeconds += max(0, record.totalSeconds)
+            rangeTrackCount += max(0, record.trackPlayCount)
+            for (source, seconds) in record.secondsBySource {
+                sourceTotals[source, default: 0] += max(0, seconds)
+            }
+            for (hour, seconds) in record.secondsByHour where hourly.indices.contains(hour) {
+                hourly[hour] += max(0, seconds)
+            }
+            for (artist, seconds) in record.topArtists where !artist.isEmpty {
+                artistTotals[artist, default: 0] += max(0, seconds)
+            }
+            for (key, stat) in record.topTracks {
+                if var existing = trackTotals[key] {
+                    existing.seconds += max(0, stat.seconds)
+                    existing.playCount += max(0, stat.playCount)
+                    trackTotals[key] = existing
+                } else {
+                    trackTotals[key] = stat
                 }
-                if let record {
-                    for (hour, value) in record.secondsByHour where (0...23).contains(hour) {
-                        hourly[hour] += max(0, value)
-                    }
-                    for (artist, value) in record.topArtists where !artist.isEmpty {
-                        artistTotals[artist, default: 0] += max(0, value)
-                    }
-                    for (key, stat) in record.topTracks {
-                        if var existing = trackTotals[key] {
-                            existing.seconds += max(0, stat.seconds)
-                            existing.playCount += max(0, stat.playCount)
-                            trackTotals[key] = existing
-                        } else {
-                            var copy = stat
-                            copy.seconds = max(0, stat.seconds)
-                            copy.playCount = max(0, stat.playCount)
-                            trackTotals[key] = copy
-                        }
-                    }
-                }
-
-                guard let next = calendar.date(byAdding: .day, value: 1, to: cursor), next > cursor else {
-                    break
-                }
-                cursor = next
             }
         }
 
-        let rangeDailyAverageSeconds = series.isEmpty
-            ? 0
-            : rangeTotalSeconds / Double(series.count)
+        let rangeDayCount = rangeStart.map {
+            1 + (calendar.dateComponents([.day], from: $0, to: today).day ?? 0)
+        } ?? 0
+        let rangeDailyAverageSeconds = rangeTotalSeconds / Double(max(1, rangeDayCount))
+        let window = min(30, rangeDayCount)
+        let series: [DailyBarPoint] = (0..<window).compactMap { index in
+            guard let date = calendar.date(byAdding: .day, value: index + 1 - window, to: today) else { return nil }
+            let key = dayKey(for: date, calendar: calendar)
+            let record = document.days[key]
+            return DailyBarPoint(
+                dayKey: key,
+                date: date,
+                weekdayLabel: weekdayLabel(for: date, calendar: calendar),
+                shortDateLabel: shortDateLabel(for: date, calendar: calendar),
+                totalSeconds: record?.totalSeconds ?? 0,
+                trackPlayCount: record?.trackPlayCount ?? 0,
+                secondsBySource: record?.secondsBySource ?? [:]
+            )
+        }
 
+        // A damaged file can claim more player time than the day total.
+        let sourceSeconds = max(rangeTotalSeconds, sourceTotals.values.reduce(0, +))
         let sourceOrder = Dictionary(
             uniqueKeysWithValues: MusicPlayerSource.allCases.enumerated().map { ($1, $0) }
         )
@@ -411,7 +439,7 @@ enum ListeningStatsCalculator {
             return SourceBreakdownItem(
                 source: source,
                 seconds: seconds,
-                ratio: rangeTotalSeconds > 0 ? seconds / rangeTotalSeconds : 0
+                ratio: sourceSeconds > 0 ? seconds / sourceSeconds : 0
             )
         }.sorted { lhs, rhs in
             if lhs.seconds != rhs.seconds { return lhs.seconds > rhs.seconds }
@@ -452,12 +480,7 @@ enum ListeningStatsCalculator {
             .map { $0 }
 
         let (currentStreak, longestStreak) = streaks(
-            in: document,
-            calendar: calendar,
-            today: today,
-            todayKey: todayKey,
-            yesterday: yesterday,
-            yesterdayKey: yesterdayKey
+            qualifyingDates: qualifyingDates.sorted(), calendar: calendar, yesterday: yesterday
         )
 
         return ListeningStatsSummary(
@@ -469,6 +492,8 @@ enum ListeningStatsCalculator {
             rangeTrackCount: rangeTrackCount,
             currentStreakDays: currentStreak,
             longestStreakDays: longestStreak,
+            rangeStartDayKey: rangeStart.map { dayKey(for: $0, calendar: calendar) },
+            rangeDayCount: rangeDayCount,
             dailySeries: series,
             sourceBreakdown: breakdown,
             hourlyDistribution: hourly,
@@ -479,64 +504,24 @@ enum ListeningStatsCalculator {
     }
 
     private static func streaks(
-        in document: ListeningStatsDocument,
+        qualifyingDates: [Date],
         calendar: Calendar,
-        today: Date,
-        todayKey: String,
-        yesterday: Date,
-        yesterdayKey: String
+        yesterday: Date
     ) -> (current: Int, longest: Int) {
-        let threshold = ListeningStatsSummary.qualifyingDayThresholdSeconds
-        func qualifies(dayKey key: String) -> Bool {
-            (document.days[key]?.totalSeconds ?? 0) >= threshold
-        }
-
-        var currentStreak = 0
-        let anchor: Date?
-        if qualifies(dayKey: todayKey) {
-            anchor = today
-        } else if qualifies(dayKey: yesterdayKey) {
-            anchor = yesterday
-        } else {
-            anchor = nil
-        }
-        if var cursor = anchor {
-            var safety = 0
-            while safety < 100_000 {
-                safety += 1
-                let key = dayKey(for: cursor, calendar: calendar)
-                guard qualifies(dayKey: key) else { break }
-                currentStreak += 1
-                guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor),
-                      previous < cursor else { break }
-                cursor = previous
-            }
-        }
-
-        let qualifyingDates = document.days.compactMap { key, record -> Date? in
-            guard record.totalSeconds >= threshold else { return nil }
-            return date(fromDayKey: key, calendar: calendar)
-        }.sorted()
-
-        var longestStreak = 0
+        var longest = 0
         var run = 0
-        var previousDate: Date?
+        var previous: Date?
         for date in qualifyingDates {
-            if let previousDate,
-               let expectedNext = calendar.date(byAdding: .day, value: 1, to: previousDate),
-               calendar.isDate(date, inSameDayAs: expectedNext) {
+            if let previous, calendar.dateComponents([.day], from: previous, to: date).day == 1 {
                 run += 1
-            } else if let previousDate, calendar.isDate(date, inSameDayAs: previousDate) {
-                // Same calendar day (should not happen with yyyy-MM-dd keys, but keep the run intact).
-                continue
             } else {
                 run = 1
             }
-            longestStreak = max(longestStreak, run)
-            previousDate = date
+            longest = max(longest, run)
+            previous = date
         }
-
-        return (currentStreak, longestStreak)
+        // Today's streak is still active when only yesterday has qualified so far.
+        return (previous.map { $0 >= yesterday } == true ? run : 0, longest)
     }
 
     static func peakHourIndex(in hourly: [Double]) -> Int? {

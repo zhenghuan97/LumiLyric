@@ -121,7 +121,7 @@ final class NotchPlaylistTabTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let vm = LyricsViewModel(themeStore: ThemeStore(userDefaults: defaults))
+        let vm = LyricsViewModel(themeStore: ThemeStore(userDefaults: defaults), statsStore: temporaryStatsStore())
         vm.isDemoMode = true
         vm.refreshPlaylist()
         XCTAssertEqual(vm.playlistState.entries.count, 4)

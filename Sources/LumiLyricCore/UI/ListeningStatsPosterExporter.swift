@@ -25,6 +25,23 @@ struct ListeningReport: Identifiable {
     func summary(for period: ListeningStatsPeriod) -> ListeningStatsSummary {
         ListeningStatsCalculator.summary(from: document, calendar: calendar, period: period, now: now)
     }
+
+    var previewNotice: String? { isPreview ? "示例数据 · 不会写入真实统计" : nil }
+
+    func filename(for period: ListeningStatsPeriod) -> String {
+        "LumiLyric \(isPreview ? "示例-" : "")\(period.title)听歌报告.png"
+    }
+}
+
+struct ListeningReportImage {
+    let png: Data
+    let image: NSImage
+
+    init?(png: Data) {
+        guard let image = NSImage(data: png) else { return nil }
+        self.png = png
+        self.image = image
+    }
 }
 
 @MainActor
@@ -44,7 +61,7 @@ struct ListeningReportPreview: View {
     let report: ListeningReport
     @Environment(\.dismiss) private var dismiss
     @State private var period: ListeningStatsPeriod
-    @State private var png: Data?
+    @State private var rendered: ListeningReportImage?
     @State private var feedback: String?
 
     init(report: ListeningReport) {
@@ -66,9 +83,12 @@ struct ListeningReportPreview: View {
                 }
             }
             .labelsHidden().pickerStyle(.segmented)
+            if let notice = report.previewNotice {
+                StatsPill(title: notice, icon: "sparkles")
+            }
             Group {
-                if let png, let image = NSImage(data: png) {
-                    Image(nsImage: image).resizable().interpolation(.high)
+                if let rendered {
+                    Image(nsImage: rendered.image).resizable().interpolation(.high)
                         .clipShape(.rect(cornerRadius: 12))
                         .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                 } else {
@@ -81,33 +101,34 @@ struct ListeningReportPreview: View {
             HStack(spacing: 12) {
                 Button("保存为 PNG…", action: save)
                 Button("复制到剪贴板") {
-                    guard let png else { return }
-                    feedback = ListeningStatsPosterExporter.writePNG(png, to: .general)
+                    guard let rendered else { return }
+                    feedback = ListeningStatsPosterExporter.writePNG(rendered.png, to: .general)
                         ? "已复制到剪贴板" : "复制失败，请重试。"
                 }
                 .buttonStyle(.borderedProminent)
             }
-            .disabled(png == nil)
+            .disabled(rendered == nil)
         }
         .padding(20)
         .frame(width: 365)
         .onChange(of: period, initial: true) {
             let summary = report.summary(for: period)
             guard summary.rangeTotalSeconds > 0 || summary.rangeTrackCount > 0 else {
-                png = nil
+                rendered = nil
                 feedback = "这段时间还没有听歌记录，请切换报告周期。"
                 return
             }
-            png = ListeningStatsPosterExporter.png(summary: summary, period: period, isPreview: report.isPreview)
-            feedback = png == nil ? "报告生成失败，请重试。" : nil
+            rendered = ListeningStatsPosterExporter.png(summary: summary, period: period, isPreview: report.isPreview)
+                .flatMap(ListeningReportImage.init(png:))
+            feedback = rendered == nil ? "报告生成失败，请重试。" : nil
         }
     }
 
     private func save() {
-        guard let png else { return }
+        guard let png = rendered?.png else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "LumiLyric \(period.title)听歌报告.png"
+        panel.nameFieldStringValue = report.filename(for: period)
         panel.title = "保存听歌报告"
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
@@ -164,7 +185,7 @@ private struct ListeningStatsPoster: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text("\(period.title)听歌报告" + (isPreview ? " · 示例" : ""))
                     .font(.system(size: 16, weight: .semibold))
-                Text(StatsText.dates(summary.dailySeries))
+                Text(StatsText.dates(summary))
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.72))
             }
         }
@@ -182,7 +203,7 @@ private struct ListeningStatsPoster: View {
             HStack(spacing: 14) {
                 Label("连续 \(summary.currentStreakDays) 天", systemImage: "flame.fill")
                 Capsule().fill(.white.opacity(0.4)).frame(width: 1, height: 14)
-                Label("听过 \(summary.rangeTrackCount) 首", systemImage: "music.note")
+                Label("播放 " + StatsText.playCount(summary.rangeTrackCount), systemImage: "music.note")
             }
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white.opacity(0.88))
@@ -191,10 +212,10 @@ private struct ListeningStatsPoster: View {
 
     private var chart: some View {
         let today = period == .today
-        let days = Array(summary.dailySeries.suffix(30))
+        let days = summary.dailySeries
         let values = today ? summary.hourlyDistribution : days.map(\.totalSeconds)
         let peak = values.max() ?? 0
-        let title = today ? "分时听歌时长" : summary.dailySeries.count > 30 ? "最近 30 天" : "每日听歌时长"
+        let title = today ? "分时听歌时长" : summary.hasEarlierHistory ? "最近 30 天" : "每日听歌时长"
         return VStack(spacing: 12) {
             HStack {
                 Text(title).font(.system(size: 15, weight: .semibold))
