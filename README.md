@@ -57,6 +57,11 @@
 - **1080×1440 歌词海报**：在歌词行右键或点击分享按钮生成海报，可选最多 4 行歌词、译文与「极光弥散 / 暗夜黑胶 / 霜白明信片」三种风格；以 540×720 pt @2x 离屏渲染为不透明 PNG（1080×1440 像素），可复制到剪贴板或保存文件。
 - **演示模式**：没有打开任何播放器也能预览全部形态与动效，内置演示曲「星海流光 (Starlight Resonance)」与演示歌单。
 
+### 📊 听歌统计与极光听歌报告
+
+- **听歌统计**：完全本地记录每日听歌数据，提供 7 天 / 30 天可交互柱状图、Spotify / Apple Music / 网易云三播放器占比、24 小时时段洞察，以及最爱歌手与单曲排行。
+- **1080×1440 极光听歌报告海报**：一键把统计摘要导出为与歌词海报同规格的 2× 离屏渲染不透明 PNG，可直接复制或保存分享。
+
 ### 🪶 零 Electron 的极致省电与智能避让
 
 - **100% 原生 Swift**：单一可执行文件，AppKit + SwiftUI + CoreAudio + ScreenCaptureKit，无任何第三方依赖，安装体积与常驻内存都远小于 Electron 方案。
@@ -99,6 +104,12 @@
 
 <p align="center">
   <img src="docs/images/immersive-fullscreen.png" width="820" alt="LumiLyric 全屏沉浸歌词模式" />
+</p>
+
+### 听歌统计 · 30 天仪表盘（纯虚构演示数据）
+
+<p align="center">
+  <img src="docs/images/listening-stats.png" width="820" alt="LumiLyric 听歌统计 30 天仪表盘" />
 </p>
 
 ---
@@ -170,7 +181,7 @@ swift build --scratch-path /tmp/ll-s6-netease -Xswiftc -swift-version -Xswiftc 6
 swift test
 ```
 
-- 三档构建分别覆盖调试、发布与 Swift 6 语言模式；全量 **163 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、沉浸模式、睡眠定时与随机/循环模式等。
+- 三档构建分别覆盖调试、发布与 Swift 6 语言模式；全量 **219 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
 - 若在受限沙箱终端中 SwiftPM 报 `sandbox-exec: Operation not permitted`，给上述命令追加 `--disable-sandbox` 即可。
 - 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
 
@@ -284,15 +295,16 @@ Sources/
   LumiLyric/                 应用入口与各控制器、快捷键装配
   LumiLyricCore/
     Engine/                  多播放器桥接、网易云 Now Playing helper、歌词解析/缓存/搜词、
-                             播放时间轴、睡眠定时、CoreAudio 设备与音量、自动避让、全局快捷键
+                             播放时间轴、睡眠定时、CoreAudio 设备与音量、自动避让、全局快捷键、
+                             听歌统计聚合与会话追踪
     Models/                  主题配置与预设、曲目与歌词模型
     UI/                      菜单栏主控面板、刘海灵动岛、桌面悬浮歌词与黑胶、
-                             全屏沉浸窗口、设置中心、歌词海报导出
-Tests/LumiLyricTests/        163 项 XCTest 单元测试
+                             全屏沉浸窗口、设置中心、听歌统计与图表、歌词/听歌报告海报导出
+Tests/LumiLyricTests/        219 项 XCTest 单元测试
 scripts/
   package.sh                 构建、签名、严格验签并安装到 /Applications
   generate_icon.swift        矢量 AppIcon 生成
-docs/images/                 由应用自身离屏 SwiftUI 渲染的 2× 展示图（演示曲数据，无隐私内容）
+docs/images/                 由应用自身离屏 SwiftUI 渲染的 2× 展示图（演示曲数据与虚构统计，无隐私内容）
 ```
 
 ---
