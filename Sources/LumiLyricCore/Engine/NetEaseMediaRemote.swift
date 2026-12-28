@@ -298,7 +298,7 @@ enum NetEaseMediaRemote {
         var n = v.doubleValue;
         return isFinite(n) ? n : null;
       }
-      function sample() {
+      function sample(withArtwork) {
         var path = R.localNowPlayingPlayerPath;
         var client = path.isNil() ? path : path.client;
         var item = R.localNowPlayingItem;
@@ -306,7 +306,7 @@ enum NetEaseMediaRemote {
         var info = item.nowPlayingInfo;
         if (info.isNil()) return {type: 'idle'};
         var stamp = info.objectForKey('kMRMediaRemoteNowPlayingInfoTimestamp');
-        return {
+        var metadata = {
           type: 'info',
           bundle: client.bundleIdentifier.isNil() ? '' : ObjC.unwrap(client.bundleIdentifier),
           title: text(info, 'kMRMediaRemoteNowPlayingInfoTitle'),
@@ -319,6 +319,20 @@ enum NetEaseMediaRemote {
           timestamp: (stamp.isNil() || !stamp.isKindOfClass($.NSDate)) ? null : stamp.timeIntervalSince1970,
           playing: R.localIsPlaying === true
         };
+        // Use the same metadata snapshot for identity and bytes. Never send
+        // artwork over the long-lived metadata stream.
+        if (withArtwork && metadata.bundle === 'com.apple.Music') {
+          var cover = info.objectForKey('kMRMediaRemoteNowPlayingInfoArtworkData');
+          if (!cover.isNil() && cover.isKindOfClass($.NSData) && cover.length <= 8388608) {
+            metadata.artwork = ObjC.unwrap(cover.base64EncodedStringWithOptions(0));
+          }
+        }
+        return metadata;
+      }
+      if (argv && argv[0] === 'artwork') {
+        var result = sample(true);
+        if (result.artwork) emit(result);
+        return;
       }
       var last = '';
       var lastWrite = 0;

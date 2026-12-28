@@ -62,26 +62,7 @@ private enum SpotifyCommand: Sendable {
                 let escaped = Self.escapeAppleScriptString(entry.id)
                 return "play track \"\(escaped)\""
             case .appleMusic:
-                if let pid = entry.appleMusicPersistentID, !pid.isEmpty {
-                    let escaped = Self.escapeAppleScriptString(pid)
-                    return """
-                    try
-                        play (first track of current playlist whose persistent ID is "\(escaped)")
-                    on error
-                        play (first track of library playlist 1 whose persistent ID is "\(escaped)")
-                    end try
-                    """
-                } else if let dbID = entry.appleMusicDatabaseID, SpotifyBridge.isArtworkTrackID(dbID) {
-                    return """
-                    try
-                        play (first track of current playlist whose id is \(dbID))
-                    on error
-                        play (first track of library playlist 1 whose id is \(dbID))
-                    end try
-                    """
-                } else {
-                    return "play"
-                }
+                return AppleMusicScript.play(entry)
             case .neteaseMusic:
                 return "play"
             }
@@ -418,36 +399,32 @@ public final class SpotifyBridge: ObservableObject {
             && (Int64(id) != nil || UInt64(id) != nil)
     }
 
-    nonisolated static func fetchAppleMusicArtwork(trackID: String) -> Data? {
-        // Apple Music's scripting ID is numeric. A fallback metadata ID has no scripting target.
-        guard isArtworkTrackID(trackID) else { return nil }
+    nonisolated static func fetchAppleMusicArtwork(for track: TrackInfo) -> Data? {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                         attributes: [.posixPermissions: 0o700])) != nil else { return nil }
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("artwork")
-        let path = file.path.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let script = """
-        if application id "com.apple.Music" is not running then return ""
-        tell application id "com.apple.Music"
-            if (id of current track as string) is not "\(trackID)" then return ""
-            set coverData to raw data of artwork 1 of current track
-        end tell
-        set outputFile to open for access POSIX file "\(path)" with write permission
-        try
-            write coverData to outputFile starting at 0
-            close access outputFile
-        on error
-            close access outputFile
-        end try
-        """
-        guard case .success = executeOSAScript(script, timeout: 2) else { return nil }
+        let script = AppleMusicScript.artwork(track, file: file)
+        guard case .success(let result) = executeOSAScript(script, timeout: 1.5),
+              result.trimmingCharacters(in: .whitespacesAndNewlines) == "ok" else { return nil }
         return try? Data(contentsOf: file)
     }
 
     private nonisolated static func fetchPlayerStateBlocking(source: MusicPlayerSource) -> Result<SpotifySnapshot, SpotifyBridgeError> {
-        let artwork = source == .spotify ? "set tArt to artwork url of current track as string" : ""
+        let metadata = source == .spotify
+            ? """
+            set tId to id of current track as string
+            set tName to name of current track as string
+            set tArtist to artist of current track as string
+            set tAlbum to album of current track as string
+            set tDur to duration of current track
+            set tArt to artwork url of current track as string
+            """
+            : """
+            set tr to current track
+            \(AppleMusicScript.snapshotFields)
+            """
         let modeScript = source == .spotify
             ? """
             set tShuf to shuffling as string
@@ -475,19 +452,16 @@ public final class SpotifyBridge: ObservableObject {
             set tArt to ""
             set tShuf to ""
             set tRep to ""
+            set tPID to ""
+            set tDB to ""
             try
-                set tId to id of current track as string
-                set tName to name of current track as string
-                set tArtist to artist of current track as string
-                set tAlbum to album of current track as string
-                set tDur to duration of current track
-                \(artwork)
+                \(metadata)
             end try
             try
                 \(modeScript)
             end try
             set sep to character id 31
-            return pState & sep & tId & sep & tName & sep & tArtist & sep & tAlbum & sep & (tDur as string) & sep & (tPos as string) & sep & tArt & sep & tShuf & sep & tRep
+            return pState & sep & tId & sep & tName & sep & tArtist & sep & tAlbum & sep & (tDur as string) & sep & (tPos as string) & sep & tArt & sep & tShuf & sep & tRep & sep & tPID & sep & tDB
         end tell
         """
 
@@ -516,7 +490,9 @@ public final class SpotifyBridge: ObservableObject {
         }
 
         let stateRaw = parts[0].lowercased()
-        let trackID = parts[1]
+        let trackID = source == .appleMusic ? (AppleMusicScript.identifier(parts[1]) ?? "") : parts[1]
+        let pid = parts.count > 10 ? AppleMusicScript.identifier(parts[10]) : nil
+        let databaseID = parts.count > 11 ? AppleMusicScript.number(parts[11]) : nil
         let title = parts[2]
         let artist = parts[3]
         let album = parts[4]
@@ -563,10 +539,11 @@ public final class SpotifyBridge: ObservableObject {
         }
 
         let status: PlaybackStatus = stateRaw.contains("playing") ? .playing : .paused
-        let track = TrackInfo(
+        let fallback = pid.map { "pid:\($0)" } ?? databaseID.map { "db:\($0)" } ?? "\(artist)-\(title)-\(album)"
+        var track = TrackInfo(
             id: source == .spotify
                 ? (trackID.isEmpty ? "\(artist)-\(title)" : trackID)
-                : "\(source.rawValue):\(trackID.isEmpty ? "\(artist)-\(title)" : trackID)",
+                : "\(source.rawValue):\(trackID.isEmpty ? fallback : trackID)",
             title: title,
             artist: artist,
             album: album,
@@ -574,6 +551,10 @@ public final class SpotifyBridge: ObservableObject {
             artworkURL: artURL,
             source: source
         )
+        if source == .appleMusic {
+            track.appleMusicPersistentID = pid
+            track.appleMusicDatabaseID = databaseID
+        }
         return SpotifySnapshot(
             status: status,
             track: track,
@@ -585,92 +566,59 @@ public final class SpotifyBridge: ObservableObject {
     }
 
     private nonisolated static func fetchAppleMusicPlaylistBlocking() -> PlaylistState? {
-        let script = """
-        if application id "com.apple.Music" is not running then
-            return ""
-        end if
-        tell application id "com.apple.Music"
-            try
-                set pl to current playlist
-                set plName to name of pl as string
-                set totalCount to count of tracks of pl
-                if totalCount is 0 then return ""
-                set curIdx to 1
-                try
-                    set curIdx to index of current track
-                end try
-                set startIdx to curIdx - 12
-                if startIdx < 1 then set startIdx to 1
-                set endIdx to startIdx + 39
-                if endIdx > totalCount then set endIdx to totalCount
-                set sep to character id 31
-                set rowSep to character id 30
-                set outLines to {plName}
-                repeat with i from startIdx to endIdx
-                    try
-                        set tr to track i of pl
-                        set tid to (id of tr) as string
-                        set pid to (persistent ID of tr) as string
-                        set tname to (name of tr) as string
-                        set tart to (artist of tr) as string
-                        set talb to (album of tr) as string
-                        set tdur to (duration of tr) as string
-                        set end of outLines to tid & sep & pid & sep & tname & sep & tart & sep & talb & sep & tdur
-                    end try
-                end repeat
-                set AppleScript's text item delimiters to rowSep
-                return outLines as string
-            on error
-                return ""
-            end try
-        end tell
-        """
-        guard case .success(let output) = executeOSAScript(script, timeout: 2.5) else { return nil }
+        guard case .success(let output) = executeOSAScript(AppleMusicScript.playlist, timeout: 4) else { return nil }
         return parseAppleMusicPlaylist(output)
     }
 
     public nonisolated static func parseAppleMusicPlaylist(_ output: String) -> PlaylistState? {
-        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let rowSep = Character(UnicodeScalar(30))
-        let colSep = Character(UnicodeScalar(31))
-        let rows = trimmed.split(separator: rowSep, omittingEmptySubsequences: false).map(String.init)
-        guard let titleRow = rows.first else { return nil }
-
-        var entries: [PlaylistEntry] = []
+        let rows = output.trimmingCharacters(in: .newlines).components(separatedBy: "\u{1e}")
+        func fields(_ row: String) -> [String] {
+            row.components(separatedBy: "\u{1f}").map {
+                let value = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return value == "missing value" ? "" : value
+            }
+        }
+        guard let first = rows.first else { return nil }
+        let header = fields(first)
+        let total = header.count > 1 ? Int(header[1]) : nil
+        let index = header.count > 2 ? Int(header[2]) : nil
+        let playlistID = header.count > 3 ? AppleMusicScript.identifier(header[3]) : nil
+        let currentPID = header.count > 4 ? AppleMusicScript.identifier(header[4]) : nil
+        let currentDB = header.count > 5 ? AppleMusicScript.number(header[5]) : nil
+        var entries = [PlaylistEntry]()
         var seen = Set<String>()
         for row in rows.dropFirst() {
-            let cols = row.split(separator: colSep, omittingEmptySubsequences: false).map(String.init)
-            guard cols.count >= 6 else { continue }
-            let dbID = cols[0].trimmingCharacters(in: .whitespacesAndNewlines)
-            let pid = cols[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = cols[2]
-            let artist = cols[3]
-            let album = cols[4]
-            let dur = Double(cols[5].replacingOccurrences(of: ",", with: ".")) ?? 0
-            guard !name.isEmpty else { continue }
-            let entryID = "appleMusic:\(dbID.isEmpty ? "\(artist)-\(name)" : dbID)"
+            let cols = fields(row)
+            guard cols.count >= 3, !cols[2].isEmpty else { continue }
+            let pid = AppleMusicScript.identifier(cols[1])
+            let position = cols.count > 6 ? Int(cols[6]) : nil
+            let db = cols.count > 7 ? AppleMusicScript.number(cols[7]) : nil
+            let objectID = AppleMusicScript.number(cols[0])
+            let artist = cols.count > 3 ? cols[3] : ""
+            let duration = cols.count > 5 ? Double(cols[5].replacingOccurrences(of: ",", with: ".")) ?? 0 : 0
+            let identity = objectID ?? pid ?? db ?? "\(artist)-\(cols[2])"
+            let entryID = "appleMusic:\(identity)" + (position.map { "#\($0)" } ?? "")
             guard seen.insert(entryID).inserted else { continue }
             entries.append(PlaylistEntry(
-                id: entryID,
-                title: name,
-                artist: artist,
-                album: album,
-                duration: dur,
-                artworkURL: nil,
-                source: .appleMusic,
-                isDemo: false,
-                appleMusicPersistentID: pid.isEmpty ? nil : pid,
-                appleMusicDatabaseID: dbID.isEmpty ? nil : dbID
+                id: entryID, title: cols[2], artist: artist, album: cols.count > 4 ? cols[4] : "",
+                duration: duration.isFinite ? duration : 0, source: .appleMusic,
+                appleMusicPersistentID: pid, appleMusicDatabaseID: db,
+                appleMusicPlaylistIndex: position, appleMusicPlaylistID: playlistID
             ))
         }
         guard !entries.isEmpty else { return nil }
-        let title = titleRow.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Prefer the exact occurrence, but never highlight an unrelated row
+        // when Music reports a library index instead of the playlist index.
+        func matches(_ entry: PlaylistEntry) -> Bool? {
+            if let currentPID, let pid = entry.appleMusicPersistentID { return currentPID == pid }
+            if let currentDB, let db = entry.appleMusicDatabaseID { return currentDB == db }
+            return nil
+        }
+        let indexed = entries.first { index != nil && $0.appleMusicPlaylistIndex == index && matches($0) != false }
+        let current = indexed ?? entries.first { matches($0) == true }
         return PlaylistState(
-            title: title.isEmpty ? "Apple Music 播放列表" : title,
-            entries: entries,
-            isLiveQueue: true,
-            isLoading: false
+            title: header[0].isEmpty ? "当前队列" : header[0],
+            entries: entries, isLiveQueue: true, totalCount: total, currentEntryID: current?.id
         )
     }
 
@@ -678,9 +626,15 @@ public final class SpotifyBridge: ObservableObject {
         _ source: String,
         timeout: TimeInterval = 2.0
     ) -> Result<String, SpotifyBridgeError> {
+        executeOSA(arguments: ["-e", source], timeout: timeout)
+    }
+
+    nonisolated static func executeOSA(
+        arguments: [String], timeout: TimeInterval
+    ) -> Result<String, SpotifyBridgeError> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", source]
+        process.arguments = arguments
 
         // Regular files keep both streams writable without waiting for inherited pipe handles.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

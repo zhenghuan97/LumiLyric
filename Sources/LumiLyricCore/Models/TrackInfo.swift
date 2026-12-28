@@ -48,9 +48,11 @@ public struct TrackInfo: Codable, Sendable, Equatable, Identifiable {
     public let isDemo: Bool
     public var source: MusicPlayerSource
     var legacyTrackIDs: [String]?
+    var appleMusicPersistentID: String?
+    var appleMusicDatabaseID: String?
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, artist, album, duration, artworkURL, isDemo, source, legacyTrackIDs
+        case id, title, artist, album, duration, artworkURL, isDemo, source, legacyTrackIDs, appleMusicPersistentID, appleMusicDatabaseID
     }
 
     public init(
@@ -86,6 +88,8 @@ public struct TrackInfo: Codable, Sendable, Equatable, Identifiable {
             source: values.decodeIfPresent(MusicPlayerSource.self, forKey: .source) ?? .spotify
         )
         legacyTrackIDs = try values.decodeIfPresent([String].self, forKey: .legacyTrackIDs)
+        appleMusicPersistentID = try values.decodeIfPresent(String.self, forKey: .appleMusicPersistentID)
+        appleMusicDatabaseID = try values.decodeIfPresent(String.self, forKey: .appleMusicDatabaseID)
     }
 
     public var cacheKey: String {
@@ -343,6 +347,8 @@ public struct PlaylistEntry: Codable, Sendable, Equatable, Identifiable {
     public let isDemo: Bool
     public let appleMusicPersistentID: String?
     public let appleMusicDatabaseID: String?
+    public let appleMusicPlaylistIndex: Int?
+    public let appleMusicPlaylistID: String?
 
     public init(
         id: String,
@@ -354,7 +360,9 @@ public struct PlaylistEntry: Codable, Sendable, Equatable, Identifiable {
         source: MusicPlayerSource = .spotify,
         isDemo: Bool = false,
         appleMusicPersistentID: String? = nil,
-        appleMusicDatabaseID: String? = nil
+        appleMusicDatabaseID: String? = nil,
+        appleMusicPlaylistIndex: Int? = nil,
+        appleMusicPlaylistID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -366,15 +374,11 @@ public struct PlaylistEntry: Codable, Sendable, Equatable, Identifiable {
         self.isDemo = isDemo
         self.appleMusicPersistentID = appleMusicPersistentID
         self.appleMusicDatabaseID = appleMusicDatabaseID
+        self.appleMusicPlaylistIndex = appleMusicPlaylistIndex
+        self.appleMusicPlaylistID = appleMusicPlaylistID
     }
 
     public init(track: TrackInfo) {
-        let dbID: String?
-        if track.source == .appleMusic, track.id.hasPrefix("appleMusic:") {
-            dbID = String(track.id.dropFirst("appleMusic:".count))
-        } else {
-            dbID = nil
-        }
         self.init(
             id: track.id,
             title: track.title,
@@ -384,8 +388,8 @@ public struct PlaylistEntry: Codable, Sendable, Equatable, Identifiable {
             artworkURL: track.artworkURL,
             source: track.source,
             isDemo: track.isDemo,
-            appleMusicPersistentID: nil,
-            appleMusicDatabaseID: dbID
+            appleMusicPersistentID: track.appleMusicPersistentID,
+            appleMusicDatabaseID: track.appleMusicDatabaseID
         )
     }
 
@@ -395,7 +399,9 @@ public struct PlaylistEntry: Codable, Sendable, Equatable, Identifiable {
         case .spotify:
             return id.hasPrefix("spotify:track:")
         case .appleMusic:
-            return appleMusicPersistentID != nil || appleMusicDatabaseID != nil
+            return AppleMusicScript.identifier(appleMusicPersistentID) != nil
+                || AppleMusicScript.number(appleMusicDatabaseID) != nil
+                || AppleMusicScript.objectID(id) != nil || (appleMusicPlaylistIndex ?? 0) > 0
         case .neteaseMusic:
             return false
         }
@@ -407,16 +413,25 @@ public struct PlaylistState: Sendable, Equatable {
     public let entries: [PlaylistEntry]
     public let isLiveQueue: Bool
     public let isLoading: Bool
+    public let totalCount: Int
+    public let currentEntryID: String?
+    public let subtitle: String?
 
     public init(
         title: String = "播放列表",
         entries: [PlaylistEntry] = [],
         isLiveQueue: Bool = false,
-        isLoading: Bool = false
+        isLoading: Bool = false,
+        totalCount: Int? = nil,
+        currentEntryID: String? = nil,
+        subtitle: String? = nil
     ) {
         self.title = title
         self.entries = entries
         self.isLiveQueue = isLiveQueue
         self.isLoading = isLoading
+        self.totalCount = max(entries.count, totalCount ?? 0)
+        self.currentEntryID = currentEntryID
+        self.subtitle = subtitle
     }
 }

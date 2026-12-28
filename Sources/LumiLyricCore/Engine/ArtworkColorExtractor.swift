@@ -258,92 +258,73 @@ public final class ArtworkManager: ObservableObject {
     @Published public private(set) var palette: ArtworkPalette = .default
 
     private var imageCache: [String: (NSImage, ArtworkPalette)] = [:]
-    private var activeURL: String?
+    private var activeKey: String?
     private var fetchTask: Task<Void, Never>?
+    private let loader: ArtworkLoader
 
-    public init() {}
+    public convenience init() { self.init(loader: ArtworkLoader()) }
+
+    init(loader: ArtworkLoader) {
+        self.loader = loader
+    }
+
+    isolated deinit { fetchTask?.cancel() }
 
     public func loadArtwork(for track: TrackInfo?) {
-        fetchTask?.cancel()
-
         guard let track else {
-            activeURL = nil
+            fetchTask?.cancel()
+            fetchTask = nil
+            activeKey = nil
             currentImage = nil
             palette = .default
             return
         }
 
+        let key: String
         if track.isDemo {
-            let cacheID = "demo:\(track.id)"
-            activeURL = cacheID
-            if let cached = imageCache[cacheID] {
-                currentImage = cached.0
-                palette = cached.1
-                return
-            }
-            let img = DemoTrackProvider.generateDemoArtwork(for: track.id, size: 512)
-            let pal = ArtworkColorExtractor.extractPalette(from: img)
-            imageCache[cacheID] = (img, pal)
-            currentImage = img
-            palette = pal
+            key = "demo:\(track.id)"
+        } else if track.source == .appleMusic {
+            key = ArtworkMatch.albumKey(for: track).map { "album:\($0)" }
+                ?? "track:\(track.appleMusicPersistentID ?? track.id):\(track.title):\(track.artist)"
+        } else if let url = track.artworkURL {
+            key = url
+        } else {
+            loadArtwork(for: nil)
             return
         }
 
-        let url = track.artworkURL.flatMap(URL.init(string:))
-        let appleTrackID = track.source == .appleMusic ? String(track.id.dropFirst("appleMusic:".count)) : nil
-        guard let urlString = url?.absoluteString ?? appleTrackID.map({ "appleMusic-artwork:\($0)" }) else {
-            activeURL = nil
-            currentImage = nil
-            palette = .default
-            return
-        }
-
-        if activeURL == urlString, currentImage != nil {
-            return
-        }
-        activeURL = urlString
-
-        if let cached = imageCache[urlString] {
+        if activeKey == key, currentImage != nil || fetchTask != nil { return }
+        fetchTask?.cancel()
+        fetchTask = nil
+        activeKey = key
+        if let cached = imageCache[key] {
             currentImage = cached.0
             palette = cached.1
             return
         }
+        if track.isDemo {
+            let img = DemoTrackProvider.generateDemoArtwork(for: track.id, size: 512)
+            let pal = ArtworkColorExtractor.extractPalette(from: img)
+            cache(img, palette: pal, key: key)
+            return
+        }
 
-        // Clear stale artwork immediately so a download failure never pairs old artwork with a new song
         currentImage = nil
         palette = .default
-
-        fetchTask = Task { [weak self] in
-            let data: Data?
-            if let url {
-                var req = URLRequest(url: url)
-                req.timeoutInterval = 8.0
-                data = (try? await URLSession.shared.data(for: req))?.0
-            } else if let appleTrackID {
-                data = await Task.detached(priority: .utility) {
-                    SpotifyBridge.fetchAppleMusicArtwork(trackID: appleTrackID)
-                }.value
-            } else {
-                data = nil
-            }
-            guard let data, !Task.isCancelled else { return }
-
-            let extracted: (NSImage, ArtworkPalette)? = await Task.detached(priority: .utility) {
-                guard let image = NSImage(data: data) else { return nil }
-                let pal = ArtworkColorExtractor.extractPalette(from: image)
-                return (image, pal)
-            }.value
-
-            guard let self, !Task.isCancelled, self.activeURL == urlString, let extracted else {
-                return
-            }
-
-            if self.imageCache.count >= 12 {
-                self.imageCache.removeAll()
-            }
-            self.imageCache[urlString] = extracted
-            self.currentImage = extracted.0
-            self.palette = extracted.1
+        fetchTask = Task(priority: .utility) { [weak self, loader] in
+            let result = await loader.load(track)
+            guard let self, !Task.isCancelled, self.activeKey == key else { return }
+            self.fetchTask = nil
+            guard let result else { return }
+            let image = NSImage(cgImage: result.image, size: .zero)
+            self.cache(image, palette: result.palette, key: key)
         }
+    }
+
+    private func cache(_ image: NSImage, palette: ArtworkPalette, key: String) {
+        if imageCache.count >= 12, let evicted = imageCache.keys.first { imageCache.removeValue(forKey: evicted) }
+        imageCache[key] = (image, palette)
+        currentImage = image
+        self.palette = palette
     }
 }

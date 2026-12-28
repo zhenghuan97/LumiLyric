@@ -97,7 +97,7 @@ public actor LyricsService {
             )
         }
 
-        async let neteaseSearch = searchNetEaseCandidates(for: track)
+        async let neteaseSearch = sharedNetEaseSearch(for: track, refresh: bypassCache)
         async let lrclibSearch = searchLRCLIBCandidates(for: track)
 
         let (neteaseRes, lrclibRes) = await (neteaseSearch, lrclibSearch)
@@ -307,9 +307,29 @@ public actor LyricsService {
 
     // MARK: - Source 1: NetEase Cloud Music
 
-    private struct SourceSearchResult {
+    private struct SourceSearchResult: Sendable {
         let candidates: [LyricCandidate]
         let hadError: Bool
+        var artworkURL: URL?
+    }
+
+    // Share the active song search with artwork, even when lyrics finish first.
+    // Only one song is retained. Manual lyric queries never replace this result.
+    private var appleSearch: (track: TrackInfo, task: Task<SourceSearchResult, Never>)?
+
+    private func sharedNetEaseSearch(for track: TrackInfo, refresh: Bool = false) async -> SourceSearchResult {
+        guard track.source == .appleMusic else { return await searchNetEaseCandidates(for: track) }
+        if !refresh, let appleSearch, appleSearch.track == track {
+            return await appleSearch.task.value
+        }
+        appleSearch?.task.cancel()
+        let task = Task { await searchNetEaseCandidates(for: track) }
+        appleSearch = (track, task)
+        return await task.value
+    }
+
+    func netEaseArtworkURL(for track: TrackInfo) async -> URL? {
+        await sharedNetEaseSearch(for: track).artworkURL
     }
 
     private struct NetEaseSearchResponse: Decodable {
@@ -318,7 +338,7 @@ public actor LyricsService {
         }
         struct Song: Decodable {
             struct Artist: Decodable { let name: String? }
-            struct Album: Decodable { let name: String? }
+            struct Album: Decodable { let name, picUrl: String? }
             let id: Int
             let name: String
             let artists: [Artist]?
@@ -379,7 +399,12 @@ public actor LyricsService {
                     document: nil
                 )
             }
-            return SourceSearchResult(candidates: candidates, hadError: false)
+            let covers = zip(songs, candidates).compactMap { song, candidate -> ArtworkMatch? in
+                guard let raw = song.album?.picUrl, let url = ArtworkMatch.netEaseURL(raw) else { return nil }
+                return ArtworkMatch(title: candidate.title, artist: candidate.artist, album: candidate.album, url: url)
+            }
+            return SourceSearchResult(candidates: candidates, hadError: false,
+                                      artworkURL: ArtworkMatch.best(in: covers, for: track))
         } catch {
             return SourceSearchResult(candidates: [], hadError: true)
         }

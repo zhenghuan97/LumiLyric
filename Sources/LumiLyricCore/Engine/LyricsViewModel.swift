@@ -181,6 +181,8 @@ public final class LyricsViewModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var lyricsTask: Task<Void, Never>?
     private var playlistTask: Task<Void, Never>?
+    private var playlistVisible = false
+    var playlistReader: @MainActor () async -> PlaylistState?
     private var lyricsGeneration: UInt64 = 0
     private var menuBarTickTimer: Timer?
     private var demoEndTask: Task<Void, Never>?
@@ -203,8 +205,12 @@ public final class LyricsViewModel: ObservableObject {
     ) {
         self.themeStore = themeStore ?? ThemeStore()
         self.spotifyBridge = spotifyBridge ?? SpotifyBridge()
-        self.players = MultiPlayerBridge(spotify: self.spotifyBridge)
-        self.artworkManager = artworkManager ?? ArtworkManager()
+        let players = MultiPlayerBridge(spotify: self.spotifyBridge)
+        self.players = players
+        self.playlistReader = { await players.fetchCurrentPlaylist() }
+        self.artworkManager = artworkManager ?? ArtworkManager(loader: ArtworkLoader(
+            netEase: { await lyricsService.netEaseArtworkURL(for: $0) }
+        ))
         self.lyricsService = lyricsService
         self.backdropSampler = backdropSampler ?? DesktopLuminanceSampler()
         self.audioDeviceManager = audioDeviceManager ?? AudioDeviceManager()
@@ -350,8 +356,8 @@ public final class LyricsViewModel: ObservableObject {
         backdropSampler.stop()
         lyricsTask?.cancel()
         lyricsTask = nil
-        playlistTask?.cancel()
-        playlistTask = nil
+        setPlaylistVisible(false)
+        artworkManager.loadArtwork(for: nil)
         stopMenuBarTicker()
         listeningTracker.ingest(status: .notRunning, track: nil, source: nil, isDemoMode: isDemoMode)
         _ = statsStore.flush()
@@ -498,6 +504,20 @@ public final class LyricsViewModel: ObservableObject {
 
     // MARK: - Playlist & Track Switching
 
+    func setPlaylistVisible(_ visible: Bool) {
+        playlistVisible = visible
+        if visible {
+            refreshPlaylist()
+        } else {
+            playlistTask?.cancel()
+            playlistTask = nil
+        }
+    }
+
+    var currentPlaylistEntryID: String? {
+        playlistState.currentEntryID ?? currentTrack?.id
+    }
+
     public func refreshPlaylist() {
         playlistTask?.cancel()
         playlistTask = nil
@@ -512,26 +532,23 @@ public final class LyricsViewModel: ObservableObject {
             return
         }
 
-        let fallback = recentPlaylistState(for: source)
-        if source == .appleMusic {
-            playlistState = PlaylistState(
-                title: fallback.title,
-                entries: fallback.entries,
-                isLiveQueue: false,
-                isLoading: true
-            )
-            playlistTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let live = await self.players.fetchCurrentPlaylist()
-                guard !Task.isCancelled, !self.isDemoMode else { return }
-                if let live, !live.entries.isEmpty {
-                    self.playlistState = live
-                } else {
-                    self.playlistState = self.recentPlaylistState(for: source)
-                }
+        guard source == .appleMusic, let track = currentTrack else {
+            playlistState = recentPlaylistState(for: source)
+            return
+        }
+        playlistState = PlaylistState(isLoading: true)
+        playlistTask = Task { @MainActor [weak self, playlistReader] in
+            guard !Task.isCancelled else { return }
+            let live = await playlistReader()
+            guard let self, !Task.isCancelled, !self.isDemoMode,
+                  self.currentTrack?.id == track.id,
+                  (self.activePlayerSource ?? self.currentTrack?.source) == source else { return }
+            self.playlistTask = nil
+            if let live, !live.entries.isEmpty {
+                self.playlistState = live
+            } else {
+                self.playlistState = self.recentPlaylistState(for: source)
             }
-        } else {
-            playlistState = fallback
         }
     }
 
@@ -560,7 +577,8 @@ public final class LyricsViewModel: ObservableObject {
             return
         }
 
-        if entry.id == currentTrack?.id {
+        guard entry.source == (activePlayerSource ?? currentTrack?.source) else { return }
+        if entry.id == currentPlaylistEntryID {
             if playbackStatus != .playing {
                 playPause()
             }
@@ -603,8 +621,7 @@ public final class LyricsViewModel: ObservableObject {
         return PlaylistState(
             title: "最近播放 · \(source.displayName)",
             entries: entries,
-            isLiveQueue: false,
-            isLoading: false
+            subtitle: source == .appleMusic ? "无法读取当前播放列表，已显示最近播放" : "当前播放器未开放播放队列，已显示最近播放"
         )
     }
 
@@ -1117,7 +1134,8 @@ public final class LyricsViewModel: ObservableObject {
             repeatMode = repeatVal
         }
         let newTrack = snapshot.track
-        let trackChanged = newTrack?.id != currentTrack?.id
+        let trackChanged = newTrack?.id != currentTrack?.id || newTrack?.source != currentTrack?.source
+            || (newTrack?.source == .appleMusic && newTrack?.title != currentTrack?.title)
 
         if trackChanged {
             clearLoop(silently: true)
@@ -1131,9 +1149,13 @@ public final class LyricsViewModel: ObservableObject {
             currentTrack = newTrack
             artworkManager.loadArtwork(for: newTrack)
         } else if currentTrack != newTrack {
-            if currentTrack?.artworkURL != newTrack?.artworkURL { artworkManager.loadArtwork(for: newTrack) }
+            if currentTrack?.artworkURL != newTrack?.artworkURL || newTrack?.source == .appleMusic {
+                artworkManager.loadArtwork(for: newTrack)
+            }
             currentTrack = newTrack
         }
+
+        if playlistVisible && trackChanged { refreshPlaylist() }
 
         if trackChanged || beganPlaying {
             // A player's next-track metadata can arrive one sample before playback starts.

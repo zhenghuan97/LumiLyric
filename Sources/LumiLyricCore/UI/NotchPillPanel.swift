@@ -270,7 +270,7 @@ struct NotchGeometry: Equatable {
         case .lyrics:
             return topSafePadding + 104 + CGFloat(max(0, secondaryLineCount)) * 18 + (showsNextLine ? 22 : 0)
         case .playlist:
-            return topSafePadding + 212
+            return topSafePadding + 240
         case .audio:
             return topSafePadding + 206
         }
@@ -558,6 +558,7 @@ public final class NotchPillController: NSObject {
         bannerState.cancel()
         previousLine = nil
         hasPeekBaseline = false
+        viewModel.setPlaylistVisible(false)
         state.visible = false
         state.compactLyric = nil
         state.resetScrubbing()
@@ -679,6 +680,7 @@ public final class NotchPillController: NSObject {
             bannerState.cancel()
         }
         if mode == .collapsed {
+            viewModel.setPlaylistVisible(false)
             hoverState.reset()
             swipeDetector.reset()
             state.activeTab = .lyrics
@@ -702,9 +704,8 @@ public final class NotchPillController: NSObject {
 
     private func setExpandedTab(_ tab: NotchExpandedTab) {
         guard state.mode == .expanded, state.activeTab != tab else { return }
-        if tab == .playlist {
-            viewModel.refreshPlaylist()
-        } else if tab == .audio {
+        viewModel.setPlaylistVisible(tab == .playlist)
+        if tab == .audio {
             viewModel.audioDeviceManager.refresh()
         }
         var nextGeometry = state.geometry
@@ -1448,6 +1449,11 @@ private struct NotchPlaylistTabView: View {
     @State private var hoveredID: String?
 
     private var playlist: PlaylistState { viewModel.playlistState }
+    private var title: String {
+        guard playlist.isLiveQueue, !viewModel.isDemoMode, playlist.title != "当前队列" else { return playlist.title }
+        return "播放列表 · \(viewModel.displayText(playlist.title))"
+    }
+    private var listHeight: CGFloat { playlist.subtitle == nil ? 142 : 122 }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -1467,14 +1473,14 @@ private struct NotchPlaylistTabView: View {
                 .buttonStyle(.plain)
                 .help("返回歌词（向右滑动）")
 
-                Text(playlist.title)
+                Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.88))
                     .lineLimit(1)
                     .truncationMode(.tail)
 
                 if !playlist.entries.isEmpty {
-                    Text("\(playlist.entries.count) 首")
+                    Text("\(playlist.totalCount) 首").fixedSize()
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.white.opacity(0.45))
                 }
@@ -1495,6 +1501,14 @@ private struct NotchPlaylistTabView: View {
             }
             .frame(height: 20)
 
+            if let subtitle = playlist.subtitle {
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 14, alignment: .leading)
+            }
+
             if playlist.isLoading && playlist.entries.isEmpty {
                 VStack(spacing: 6) {
                     Spacer()
@@ -1506,7 +1520,7 @@ private struct NotchPlaylistTabView: View {
                         .foregroundStyle(.white.opacity(0.55))
                     Spacer()
                 }
-                .frame(height: 114)
+                .frame(height: listHeight)
             } else if playlist.entries.isEmpty {
                 VStack(spacing: 5) {
                     Spacer()
@@ -1522,7 +1536,7 @@ private struct NotchPlaylistTabView: View {
                         .lineLimit(1)
                     Spacer()
                 }
-                .frame(height: 114)
+                .frame(height: listHeight)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
@@ -1534,7 +1548,7 @@ private struct NotchPlaylistTabView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    .frame(height: 114)
+                    .frame(height: listHeight)
                     .mask {
                         LinearGradient(
                             stops: [
@@ -1547,17 +1561,9 @@ private struct NotchPlaylistTabView: View {
                             endPoint: .bottom
                         )
                     }
-                    .onAppear {
-                        if let currentID = viewModel.currentTrack?.id {
-                            proxy.scrollTo(currentID, anchor: .center)
-                        }
-                    }
-                    .onChange(of: viewModel.currentTrack?.id) { _, newID in
-                        if let newID {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                proxy.scrollTo(newID, anchor: .center)
-                            }
-                        }
+                    .task(id: viewModel.currentPlaylistEntryID) {
+                        guard let currentID = viewModel.currentPlaylistEntryID else { return }
+                        proxy.scrollTo(currentID, anchor: .center)
                     }
                 }
             }
@@ -1580,7 +1586,7 @@ private struct NotchPlaylistTabView: View {
     }
 
     private func playlistRow(entry: PlaylistEntry, index: Int) -> some View {
-        let isCurrent = entry.id == viewModel.currentTrack?.id
+        let isCurrent = entry.id == viewModel.currentPlaylistEntryID
         let isHovered = hoveredID == entry.id
         return Button {
             viewModel.selectPlaylistEntry(entry)
@@ -1601,12 +1607,13 @@ private struct NotchPlaylistTabView: View {
                             .font(.system(size: 9.5, weight: .bold))
                             .foregroundStyle(.white.opacity(0.90))
                     } else {
-                        Text(String(format: "%02d", index + 1))
+                        Text(String(format: "%02d", entry.appleMusicPlaylistIndex ?? index + 1))
+                            .lineLimit(1).minimumScaleFactor(0.72)
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.36))
                     }
                 }
-                .frame(width: 18, alignment: .center)
+                .frame(width: playlist.totalCount > 99 ? 30 : 18, alignment: .center)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(viewModel.displayText(entry.title))
