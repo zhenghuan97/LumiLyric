@@ -392,23 +392,29 @@ enum NotchIslandPolicy {
 
     static func compactLyric(in lines: [LyricLine], timeline: PlaybackTimeline, now: TimeInterval,
                              introTitle: String? = nil)
-        -> (text: String?, nextChange: TimeInterval?) {
+        -> (text: String?, line: LyricLine?, nextChange: TimeInterval?) {
+        guard now.isFinite, timeline.hasFiniteTiming else { return (nil, nil, nil) }
         let position = timeline.effectivePosition(at: now)
         if let introTitle, let firstLyric = timeline.nextDisplayLineIndex(in: lines, after: -1),
            position < lines[firstLyric].startTime {
-            return (introTitle, lines[firstLyric].startTime)
+            return (introTitle, nil, lines[firstLyric].startTime)
         }
         let index = timeline.activeLineIndex(in: lines, at: now)
         let nextIndex = (index ?? -1) + 1
         let nextStart = lines.indices.contains(nextIndex) ? lines[nextIndex].startTime : nil
-        guard let index else { return (nil, nextStart) }
+        guard let index else { return (nil, nil, nextStart) }
         let line = lines[index]
         guard PlaybackTimeline.hasLyricText(line.text), position < line.endTime else {
-            return (nil, nextStart)
+            return (nil, nil, nextStart)
         }
         let text = line.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return (text, min(line.endTime, nextStart ?? line.endTime))
+        return (text, line, min(line.endTime, nextStart ?? line.endTime))
     }
+}
+
+struct CompactLyricCaption: Equatable {
+    let text: String
+    let line: LyricLine?
 }
 
 @MainActor
@@ -417,7 +423,7 @@ final class IslandPresentation: ObservableObject {
     @Published var mode = IslandMode.collapsed
     @Published var activeTab = NotchExpandedTab.lyrics
     @Published var visible = false
-    @Published var compactLyric: String?
+    @Published var compactLyric: CompactLyricCaption?
     @Published private(set) var isScrubbing = false
     private var scrubWatchdog: Task<Void, Never>?
 
@@ -761,7 +767,7 @@ public final class NotchPillController: NSObject {
         let now = CACurrentMediaTime()
         let caption = NotchIslandPolicy.compactLyric(in: doc.lines, timeline: timeline, now: now,
                                                     introTitle: viewModel.displayTitle)
-        setCompactLyric(caption.text)
+        setCompactLyric(caption.text, line: caption.line)
         guard let next = caption.nextChange, next.isFinite,
               timeline.duration == 0 || next <= timeline.duration + timeline.userOffset else { return }
         let delay = max(0.02, next - timeline.rawPosition(at: now) - timeline.userOffset)
@@ -771,10 +777,11 @@ public final class NotchPillController: NSObject {
         }
     }
 
-    private func setCompactLyric(_ text: String?) {
-        guard state.compactLyric != text else { return }
-        let changesFrame = (state.compactLyric == nil) != (text == nil)
-        state.compactLyric = text
+    private func setCompactLyric(_ text: String?, line: LyricLine? = nil) {
+        let caption = text.map { CompactLyricCaption(text: $0, line: line) }
+        guard state.compactLyric != caption else { return }
+        let changesFrame = (state.compactLyric == nil) != (caption == nil)
+        state.compactLyric = caption
         if changesFrame && state.mode == .collapsed && collapseResizeTask == nil {
             updatePanelFrame(for: .collapsed)
         }
@@ -976,6 +983,74 @@ private struct NotchMiniScrubBar: View {
     }
 }
 
+struct CompactLyricPill: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let caption: CompactLyricCaption
+    let width: CGFloat
+    let palette: ArtworkPalette
+    let timeline: PlaybackTimeline
+    let isPlaying: Bool
+    let isVisible: Bool
+    let intensity: AnimationIntensity
+
+    var body: some View {
+        let inset: CGFloat = 11
+        let viewport = max(1, width - 2 * inset)
+        let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+        let tracking: CGFloat = 0.1
+        // Measure once outside the animation clock. LyricLine.duration has a display
+        // minimum, so use the actual timing span to reject zero-duration captions.
+        let natural = (caption.text as NSString).size(withAttributes: [.font: font, .tracking: tracking]).width
+        let shouldTick = LyricScroll.shouldTick(
+            textWidth: natural, viewportWidth: viewport,
+            duration: caption.line.map { $0.endTime - $0.startTime } ?? 0,
+            isPlaying: isPlaying && timeline.isPlaying && timeline.hasFiniteTiming, isVisible: isVisible
+        )
+        let identity = caption.line?.id ?? caption.text
+        let interval = reduceMotion ? AnimationIntensity.minimal.frameInterval : intensity.frameInterval
+
+        TimelineView(.animation(minimumInterval: interval, paused: !shouldTick)) { _ in
+            let progress = caption.line.map { timeline.lineProgress(for: $0, at: CACurrentMediaTime()) } ?? 0
+            FollowLyricLine(progress: progress, width: viewport, fadeWidth: 14) {
+                Text(verbatim: caption.text)
+                    .font(Font(font))
+                    .tracking(tracking)
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+            }
+        }
+        .id(identity)
+        .transition(.opacity)
+        .padding(.horizontal, inset)
+        .frame(height: NotchGeometry.compactLyricHeight)
+        .background {
+            ZStack {
+                Capsule().fill(Color.black.opacity(0.88))
+                Capsule().fill(
+                    LinearGradient(
+                        colors: [palette.primary.color.opacity(0.18), .clear],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
+        }
+        .overlay {
+            Capsule().strokeBorder(
+                LinearGradient(
+                    colors: [.white.opacity(0.24), palette.accent.color.opacity(0.16), .white.opacity(0.08)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.5
+            )
+        }
+        .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+        .frame(maxWidth: width)
+        .animation(.easeInOut(duration: 0.20), value: identity)
+    }
+}
+
 struct NotchPillView: View {
     @ObservedObject var viewModel: LyricsViewModel
     @ObservedObject var state: IslandPresentation
@@ -990,41 +1065,10 @@ struct NotchPillView: View {
     var body: some View {
         VStack(spacing: NotchGeometry.compactLyricGap) {
             island
-            if state.mode == .collapsed, let text = state.compactLyric {
-                Text(verbatim: text)
-                    .font(.system(size: 12, weight: .semibold))
-                    .tracking(0.1)
-                    .foregroundStyle(.white.opacity(0.95))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.horizontal, 11)
-                    .frame(height: NotchGeometry.compactLyricHeight)
-                    .background {
-                        ZStack {
-                            Capsule().fill(Color.black.opacity(0.88))
-                            Capsule().fill(
-                                LinearGradient(
-                                    colors: [palette.primary.color.opacity(0.18), .clear],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                        }
-                    }
-                    .overlay {
-                        Capsule().strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(0.24), palette.accent.color.opacity(0.16), .white.opacity(0.08)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 0.5
-                        )
-                    }
-                    .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
-                    .frame(maxWidth: state.geometry.compactLyricFrame.width)
-                    .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.20), value: text)
+            if state.mode == .collapsed, let caption = state.compactLyric {
+                CompactLyricPill(caption: caption, width: state.geometry.compactLyricFrame.width,
+                                 palette: palette, timeline: viewModel.timeline, isPlaying: playing,
+                                 isVisible: state.visible, intensity: config.animationIntensity)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     .allowsHitTesting(false)
             }
@@ -1090,7 +1134,8 @@ struct NotchPillView: View {
                 } else if state.mode == .trackBanner {
                     trackBanner(now: now, width: width - 36)
                 } else if state.mode == .peek {
-                    lyric(line, now: now, size: 13, width: width - 32)
+                    let progress = line.map { viewModel.timeline.lineProgress(for: $0, at: now) } ?? 0
+                    lyric(line, progress: progress, now: now, size: 13, width: width - 32)
                         .frame(height: 26)
                 }
             }
@@ -1208,14 +1253,13 @@ struct NotchPillView: View {
                 if state.activeTab == .lyrics {
                     VStack(spacing: 6) {
                         VStack(spacing: 2) {
-                            lyric(line, now: now, size: 15, width: width)
+                            let progress = line.map { viewModel.timeline.lineProgress(for: $0, at: now) } ?? 0
+                            lyric(line, progress: progress, now: now, size: 15, width: width)
                             if config.showRomanization == true, let romanization = line?.romanization,
                                PlaybackTimeline.hasLyricText(romanization) {
-                                let progress = line.map { viewModel.timeline.lineProgress(for: $0, at: now) } ?? 0
                                 secondaryLyric(romanization, progress: progress, width: width, size: 11.5, opacity: 0.76)
                             }
                             if config.showTranslation, let translation = line?.translation, PlaybackTimeline.hasLyricText(translation) {
-                                let progress = line.map { viewModel.timeline.lineProgress(for: $0, at: now) } ?? 0
                                 secondaryLyric(translation, progress: progress, width: width, size: 11.5, opacity: 0.65)
                             }
                             if state.geometry.showsNextLine, let next {
@@ -1323,7 +1367,7 @@ struct NotchPillView: View {
     }
 
     private func secondaryLyric(_ text: String, progress: Double, width: CGFloat, size: CGFloat, opacity: Double) -> some View {
-        FollowLyricLine(text: text, progress: progress, width: width, font: .systemFont(ofSize: size)) {
+        FollowLyricLine(progress: progress, width: width) {
             Text(text)
                 .font(.system(size: size))
                 .foregroundStyle(.white.opacity(opacity))
@@ -1382,9 +1426,8 @@ struct NotchPillView: View {
     }
 
     @ViewBuilder
-    private func lyric(_ line: LyricLine?, now: Double, size: CGFloat, width: CGFloat) -> some View {
+    private func lyric(_ line: LyricLine?, progress: Double, now: Double, size: CGFloat, width: CGFloat) -> some View {
         if let line {
-            let progress = viewModel.timeline.lineProgress(for: line, at: now)
             var theme: ThemeConfig {
                 var theme = config
                 theme.textAlignment = .center
@@ -1395,8 +1438,7 @@ struct NotchPillView: View {
                 theme.enableTextGlow = true
                 return theme
             }
-            FollowLyricLine(text: line.text, progress: progress, width: width,
-                            font: .systemFont(ofSize: size, weight: .semibold)) {
+            FollowLyricLine(progress: progress, width: width) {
                 KaraokeTextView(line: line, currentTime: viewModel.effectivePosition(at: now),
                                 progress: progress, isActive: true, font: .system(size: size, weight: .semibold),
                                 config: theme, palette: palette, singleLineOnly: true)

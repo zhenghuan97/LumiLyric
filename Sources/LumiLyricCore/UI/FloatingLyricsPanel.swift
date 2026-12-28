@@ -1144,7 +1144,6 @@ public struct FloatingLyricsContainerView: View {
         let primarySize = min(max(config.primaryFontSize, 18), style == .vinylMini ? 29 : 40)
         let transSize = min(max(config.translationFontSize, 11), style == .vinylMini ? 14 : 24)
         let font = config.makePrimaryFont(sizeOverride: primarySize)
-        let nsFont = config.makeNSFont(sizeOverride: primarySize)
         let translation = config.showTranslation ? line.translation.flatMap { PlaybackTimeline.hasLyricText($0) ? $0 : nil } : nil
         let sub = translation ?? (style != .immersiveCard && config.showNextLine == true ? next?.text : nil)
         var theme = config
@@ -1160,15 +1159,14 @@ public struct FloatingLyricsContainerView: View {
             : (style == .subtitle ? .white.opacity(0.84) : config.translationColor.color)
 
         return VStack(alignment: alignment.horizontal, spacing: 2) {
-            FollowLyricLine(text: line.text, progress: progress, width: width, font: nsFont) {
+            FollowLyricLine(progress: progress, width: width) {
                 KaraokeTextView(line: line, currentTime: viewModel.effectivePosition(at: now),
                                 progress: progress, isActive: true, font: font, config: theme,
                                 palette: palette, singleLineOnly: true)
             }
             if config.showRomanization == true, let romanization = line.romanization,
                PlaybackTimeline.hasLyricText(romanization) {
-                FollowLyricLine(text: romanization, progress: progress, width: width,
-                                font: config.makeTranslationNSFont(sizeOverride: transSize)) {
+                FollowLyricLine(progress: progress, width: width) {
                     Text(romanization)
                         .font(config.makeTranslationFont(sizeOverride: transSize))
                         .foregroundStyle(subColor)
@@ -1177,8 +1175,7 @@ public struct FloatingLyricsContainerView: View {
                 .frame(maxWidth: width, alignment: alignment)
             }
             if let sub, PlaybackTimeline.hasLyricText(sub) {
-                FollowLyricLine(text: sub, progress: translation == nil ? 0 : progress, width: width,
-                                font: config.makeNSFont(sizeOverride: transSize)) {
+                FollowLyricLine(progress: translation == nil ? 0 : progress, width: width) {
                     Text(sub)
                         .font(config.makeTranslationFont(sizeOverride: transSize))
                         .foregroundStyle(subColor)
@@ -1200,8 +1197,7 @@ public struct FloatingLyricsContainerView: View {
             ? .black.opacity(opacity)
             : .white.opacity(opacity)
         let text = lines.indices.contains(index) && PlaybackTimeline.hasLyricText(lines[index].text) ? lines[index].text : " "
-        return FollowLyricLine(text: text, progress: 0, width: width,
-                              font: .systemFont(ofSize: 15, weight: .medium)) {
+        return FollowLyricLine(progress: 0, width: width) {
             Text(text)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(textColor)
@@ -1209,62 +1205,6 @@ public struct FloatingLyricsContainerView: View {
         }
             .scaleEffect(0.96, anchor: .leading)
             .blur(radius: LyricDepthTreatment.radius(0.6, intensity: config.animationIntensity))
-    }
-}
-
-private final class LyricWidthCache: @unchecked Sendable {
-    static let shared = LyricWidthCache()
-    private let cache = NSCache<NSString, NSNumber>()
-
-    private init() {
-        cache.countLimit = 256
-    }
-
-    func width(for text: String, font: NSFont) -> CGFloat {
-        let key = "\(font.fontName)|\(font.pointSize)|\(text)" as NSString
-        if let cached = cache.object(forKey: key) {
-            return CGFloat(cached.doubleValue)
-        }
-        let measured = max(1, ceil((text as NSString).size(withAttributes: [.font: font]).width) + 4)
-        cache.setObject(NSNumber(value: Double(measured)), forKey: key)
-        return measured
-    }
-}
-
-struct FollowLyricLine<Content: View>: View {
-    let text: String
-    let progress: Double
-    let width: CGFloat
-    let font: NSFont
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        let natural = LyricWidthCache.shared.width(for: text, font: font)
-        let scale = min(1, max(0.86, width / natural))
-        let measured = natural * scale
-        let visible = min(width, measured)
-        let overflow = max(0, measured - visible)
-        let p = min(max(progress, 0), 1)
-        let offset = overflow * p * p * (3 - 2 * p)
-        let fade = min(0.25, 24 / max(visible, 1))
-        let base = content()
-            .fixedSize(horizontal: true, vertical: false)
-            .scaleEffect(scale, anchor: .leading)
-            .offset(x: -offset)
-            .frame(width: visible, alignment: .leading)
-
-        if overflow > 0.5 {
-            base.mask {
-                LinearGradient(stops: [
-                    .init(color: offset > 0.5 ? .clear : .black, location: 0),
-                    .init(color: .black, location: fade),
-                    .init(color: .black, location: 1 - fade),
-                    .init(color: overflow - offset > 0.5 ? .clear : .black, location: 1)
-                ], startPoint: .leading, endPoint: .trailing)
-            }
-        } else {
-            base
-        }
     }
 }
 

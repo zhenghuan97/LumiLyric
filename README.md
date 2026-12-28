@@ -33,7 +33,8 @@
 ### 🌌 四大形态，一屏入戏
 
 1. **硬件级刘海灵动岛**
-   - 仅在带物理刘海的内建屏幕显示，面板上沿与刘海无缝相接；收起态在刘海下方显示单行歌词，切歌与新句到来时轻量展开提示，也可固定常驻展开。
+   - 仅在带物理刘海的内建屏幕显示，面板上沿与刘海无缝相接。收起态在刘海下方显示单行歌词，切歌与新句到来时轻量展开提示，也可固定常驻展开。
+   - 收起和展开时，短句居中显示，长句随演唱进度平滑左移，在唱到句尾前停住。展开时的长译文和罗马音也会跟随主歌词移动。
    - 展开后支持**三页左滑切换**：**歌词页**（逐字高亮、译文、罗马音、下一句预展示）、**播放列表页**（Apple Music 当前歌单或专辑，Spotify / 网易云最近播放记录）、**音频与音量页**（CoreAudio 直接切换输出设备、无级音量、静音与快捷睡眠定时）。圆点可点击直达，右滑返回。
 2. **无边框桌面悬浮字幕**
    - 提供字幕、玻璃条、浮卡等无边框样式；支持拖动定位、位置记忆、点击穿透（按住 `⌥` 仍可临时操作）、鼠标靠近显示播控按钮或仅淡化、全屏时显示开关，以及跟随封面取色与背景明暗自适应。
@@ -181,7 +182,7 @@ swift build --scratch-path /tmp/ll-s6-netease -Xswiftc -swift-version -Xswiftc 6
 swift test
 ```
 
-- 三档构建分别覆盖调试、发布与 Swift 6 语言模式；全量 **232 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
+- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **242 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
 - 若在受限沙箱终端中 SwiftPM 报 `sandbox-exec: Operation not permitted`，给上述命令追加 `--disable-sandbox` 即可。
 - 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
 
@@ -303,7 +304,7 @@ Sources/
     Models/                  主题配置与预设、曲目与歌词模型
     UI/                      菜单栏主控面板、刘海灵动岛、桌面悬浮歌词与黑胶、
                              全屏沉浸窗口、设置中心、听歌统计与图表、歌词/听歌报告海报导出
-Tests/LumiLyricTests/        232 项 XCTest 单元测试
+Tests/LumiLyricTests/        242 项 XCTest 单元测试
 scripts/
   package.sh                 构建、签名、严格验签并安装到 /Applications
   generate_icon.swift        矢量 AppIcon 生成

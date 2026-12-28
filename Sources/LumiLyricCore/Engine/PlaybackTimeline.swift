@@ -141,8 +141,14 @@ public struct PlaybackTimeline: Sendable, Equatable {
         text.contains { !$0.isWhitespace && !"・·•.…。．♪♫♩♬—–-－～~".contains($0) }
     }
 
+    var hasFiniteTiming: Bool {
+        anchorPosition.isFinite && anchorMediaTime.isFinite && duration.isFinite && userOffset.isFinite
+    }
+
     public func lineProgress(for line: LyricLine, at mediaTime: Double) -> Double {
         let t = effectivePosition(at: mediaTime)
+        let span = line.endTime - line.startTime
+        guard hasFiniteTiming, mediaTime.isFinite, t.isFinite, span.isFinite, span > 0 else { return 0 }
         if t <= line.startTime { return 0 }
         if t >= line.endTime { return 1 }
 
@@ -166,7 +172,6 @@ public struct PlaybackTimeline: Sendable, Equatable {
             return min(max(completedChars / Double(totalChars), 0), 1)
         }
 
-        let span = max(0.2, line.endTime - line.startTime)
         return min(max((t - line.startTime) / span, 0), 1)
     }
 
