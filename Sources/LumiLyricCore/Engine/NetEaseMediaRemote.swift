@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 // macOS 15.4+ rejects MediaRemote Now Playing reads from apps that are not
-// signed by Apple. Apple's own `osascript` is still allowed, so LumiLyric runs
+// signed by Apple. Apple's own `osascript` is still allowed, so Melo runs
 // one small, static JXA script in a child process while NetEase Music is
 // running. The scripts below are constants: no external value is ever
 // interpolated into them. Command values travel as separate argv entries.

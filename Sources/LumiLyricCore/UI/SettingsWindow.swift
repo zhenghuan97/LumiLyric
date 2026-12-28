@@ -117,7 +117,7 @@ public final class SettingsWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "LumiLyric 设置"
+        win.title = "Melo 设置"
         win.titlebarAppearsTransparent = true
         win.toolbarStyle = .unified
         win.minSize = NSSize(width: 720, height: 500)
@@ -455,7 +455,7 @@ public struct SettingsRootView: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             HStack(spacing: 8) {
-                                Text("需要屏幕录制权限以识别歌词后方画面明暗。")
+                                Text("Melo 需要屏幕录制权限以识别歌词后方画面明暗。")
                                     .font(LL.Typography.caption)
                                     .foregroundStyle(.secondary)
                                 Spacer(minLength: 6)
@@ -1023,7 +1023,7 @@ public struct SettingsRootView: View {
             statusLabel = "未检测到运行中的播放器"
             statusColor = .secondary.opacity(0.45)
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
 
         return Form {
             Section("播放器") {
@@ -1129,8 +1129,8 @@ public struct SettingsRootView: View {
                 hotkeyRow("全屏沉浸歌词", keys: ["⌃", "⌥", "F"])
             }
 
-            Section("关于") {
-                LabeledContent("LumiLyric") {
+            Section("关于 Melo") {
+                LabeledContent("Melo") {
                     Text("版本 \(version)")
                         .font(.system(size: 12.5).monospacedDigit())
                         .foregroundStyle(.secondary)

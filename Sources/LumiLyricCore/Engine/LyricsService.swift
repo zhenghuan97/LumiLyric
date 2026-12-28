@@ -43,7 +43,7 @@ public actor LyricsService {
         config.timeoutIntervalForRequest = 6.0
         config.timeoutIntervalForResource = 10.0
         config.httpAdditionalHeaders = [
-            "User-Agent": "LumiLyric/1.0 (macOS; Spotify Lyrics Companion)"
+            "User-Agent": "Melo/1.2.0 (macOS; Spotify Lyrics Companion)"
         ]
         self.session = URLSession(configuration: config)
 

@@ -170,7 +170,7 @@ struct ListeningStatsView: View {
     private func exportJSON() {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "LumiLyric 听歌统计.json"
+        panel.nameFieldStringValue = "Melo 听歌统计.json"
         panel.title = "导出全部听歌记录"
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }

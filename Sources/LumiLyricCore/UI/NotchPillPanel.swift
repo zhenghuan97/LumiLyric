@@ -1283,9 +1283,9 @@ struct NotchPillView: View {
                                     }
                                 }
                         )
-                        .help("点击打开主控面板 · 左滑查看播放列表")
+                        .help("点击打开 Melo 主控面板 · 左滑查看播放列表")
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel("打开主控面板")
+                        .accessibilityLabel("打开 Melo 主控面板")
 
                         NotchMiniScrubBar(
                             viewModel: viewModel,

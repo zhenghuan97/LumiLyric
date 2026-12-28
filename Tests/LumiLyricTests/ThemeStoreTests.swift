@@ -16,6 +16,18 @@ final class ThemeStoreTests: XCTestCase {
         defaults = nil
     }
 
+    func testMeloReadsExistingThemeAndDemoOffsets() throws {
+        let config = ThemeConfig.preset(.cyberNeon)
+        let offsets = ["lumilyric:demo:starlight_resonance": 0.35]
+        defaults.set(try JSONEncoder().encode(config), forKey: "com.zhenghuan.LumiLyric.themeConfig.v1")
+        defaults.set(try JSONEncoder().encode(offsets), forKey: "com.zhenghuan.LumiLyric.trackOffsets.v1")
+
+        let store = ThemeStore(userDefaults: defaults)
+        XCTAssertEqual(store.config.presetID, .cyberNeon)
+        XCTAssertEqual(DemoTrackProvider.track.artist, "Melo Studio")
+        XCTAssertEqual(store.offset(for: DemoTrackProvider.track.id), 0.35, accuracy: 0.001)
+    }
+
     func testAllEightPresetsExistAndDifferentiate() {
         XCTAssertEqual(ThemePresetID.allCases.count, 8)
         let presets = ThemePresetID.allCases.map { ThemeConfig.preset($0) }

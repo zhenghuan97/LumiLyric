@@ -58,7 +58,7 @@ final class ImmersiveFullscreenTests: XCTestCase {
         XCTAssertTrue(controller.isVisible)
 
         try await Task.sleep(for: .milliseconds(450))
-        let window = try XCTUnwrap(app.windows.first { $0.title == "LumiLyric 全屏沉浸歌词" })
+        let window = try XCTUnwrap(app.windows.first { $0.title == "Melo 全屏沉浸歌词" })
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(vm.isImmersiveModeActive)
         XCTAssertFalse(vm.isSuppressedByExcludedApp)

@@ -128,7 +128,7 @@ public final class ImmersiveFullscreenController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        win.title = "LumiLyric 全屏沉浸歌词"
+        win.title = "Melo 全屏沉浸歌词"
         win.isOpaque = true
         win.backgroundColor = .black
         win.hasShadow = false

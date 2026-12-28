@@ -55,7 +55,7 @@ public enum LyricPosterPolicy {
             guard byteCount <= 220 else { break }
             stem.append(character)
         }
-        return "\(stem.isEmpty ? "歌词海报" : stem) - LumiLyric.png"
+        return "Melo \(stem.isEmpty ? "歌词海报" : stem).png"
     }
 
     public static func fontSize(lineCount: Int) -> CGFloat {
@@ -103,9 +103,7 @@ struct LyricPoster: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
             Rectangle().fill(accent.opacity(0.35)).frame(height: 0.5)
-            Label("LumiLyric", systemImage: "music.note")
-                .font(.system(size: 13, weight: .semibold))
-                .tracking(1.4)
+            MeloBrand(size: 24)
                 .foregroundStyle(accent)
                 .padding(.top, 19)
         }
@@ -288,7 +286,7 @@ private final class PosterWindow: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 580),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
-        window.title = "生成歌词海报"
+        window.title = "Melo 歌词海报"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = NSHostingController(rootView: PosterEditor(

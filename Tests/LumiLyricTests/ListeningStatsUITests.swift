@@ -59,6 +59,7 @@ final class ListeningStatsUITests: XCTestCase {
         }
         MenuBarController.showListeningStats(for: model) { dismissed = true }
         let first = try XCTUnwrap(routed)
+        XCTAssertEqual(first.title, "Melo 设置")
         let host = try XCTUnwrap(first.contentViewController as? NSHostingController<SettingsRootView>)
         XCTAssertTrue(host.rootView.viewModel.statsStore === store)
         XCTAssertEqual(host.rootView.navigationState.selection, .listeningStats)
@@ -272,7 +273,7 @@ final class ListeningStatsUITests: XCTestCase {
         let report = ListeningReport(store: store, selection: .init(range: .all, isPreview: true), now: now)
         XCTAssertEqual(report.initialPeriod, .range(.all))
         XCTAssertEqual(report.previewNotice, "示例数据 · 不会写入真实统计")
-        XCTAssertEqual(report.filename(for: .range(.days30)), "LumiLyric 示例-近 30 天听歌报告.png")
+        XCTAssertEqual(report.filename(for: .range(.days30)), "Melo 示例-近 30 天听歌报告.png")
         let today = report.summary(for: .today)
         let month = report.summary(for: .range(.days30))
         XCTAssertEqual(today.rangeTotalSeconds, month.todaySeconds)
@@ -286,7 +287,7 @@ final class ListeningStatsUITests: XCTestCase {
 
         let real = ListeningReport(store: store, selection: .init(), now: now)
         XCTAssertNil(real.previewNotice)
-        XCTAssertEqual(real.filename(for: .today), "LumiLyric 今日听歌报告.png")
+        XCTAssertEqual(real.filename(for: .today), "Melo 今日听歌报告.png")
         let track = TrackInfo(id: "local", title: "测试", artist: "测试歌手", album: "", duration: 120)
         store.recordListening(track: track, source: .spotify, start: now, seconds: 40, now: now)
         XCTAssertEqual(real.summary(for: .today).rangeTotalSeconds, 0)

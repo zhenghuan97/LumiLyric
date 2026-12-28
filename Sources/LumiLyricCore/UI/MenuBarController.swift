@@ -242,10 +242,11 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
     }
 
     private func setupControlItem() {
+        // Keep the existing menu bar position when upgrading to Melo.
         controlItem.autosaveName = "LumiLyric_ControlItem"
         guard let button = controlItem.button else { return }
         let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        let image = NSImage(systemSymbolName: "music.quarternote.3", accessibilityDescription: "LumiLyric")?
+        let image = NSImage(systemSymbolName: "music.quarternote.3", accessibilityDescription: "Melo")?
             .withSymbolConfiguration(config)
         image?.isTemplate = true
         iconView.image = image
@@ -253,7 +254,8 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
         iconView.contentTintColor = .labelColor
         button.image = nil
         button.title = ""
-        button.toolTip = "LumiLyric · 点击打开主控面板"
+        button.toolTip = "打开 Melo 主控面板"
+        button.setAccessibilityLabel("打开 Melo 主控面板")
         button.target = self
         button.action = #selector(statusItemAction)
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -517,20 +519,33 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
     @objc private func statusItemAction() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             guard let button = controlItem.button else { return }
-            let menu = NSMenu()
-            let floatingTitle = viewModel.themeStore.config.showFloatingWindow ? "隐藏桌面歌词" : "显示桌面歌词"
-            for (title, action) in [(floatingTitle, #selector(toggleFloating)),
-                                    ("切换点击穿透", #selector(toggleClickThrough)),
-                                    ("听歌统计…", #selector(openListeningStats)),
-                                    ("设置", #selector(openSettings)),
-                                    ("退出 LumiLyric", #selector(quit))] {
-                let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-                item.target = self
-            }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+            makeStatusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
         } else {
             togglePopover()
         }
+    }
+
+    func makeStatusMenu() -> NSMenu {
+        let menu = NSMenu(title: "Melo")
+        func add(_ title: String, _ action: Selector) {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        add("打开 Melo 主控面板", #selector(showPopover))
+        menu.addItem(.separator())
+        add(viewModel.themeStore.config.showFloatingWindow ? "隐藏桌面歌词" : "显示桌面歌词", #selector(toggleFloating))
+        add("切换点击穿透", #selector(toggleClickThrough))
+        add("听歌统计…", #selector(openListeningStats))
+        add("Melo 设置…", #selector(openSettings))
+        menu.addItem(.separator())
+        add("关于 Melo", #selector(openAbout))
+        add("退出 Melo", #selector(quit))
+        return menu
+    }
+
+    @objc private func openAbout() {
+        closePopover()
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Melo"])
     }
 
     @objc private func toggleFloating() { viewModel.themeStore.config.showFloatingWindow.toggle() }
@@ -576,7 +591,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
             styleMask: [.borderless], backing: .buffered, defer: false
         )
         if controlsPanel == nil {
-            panel.title = "LumiLyric 主控面板"
+            panel.title = "Melo 主控面板"
             panel.isOpaque = false
             panel.backgroundColor = .clear
             panel.hasShadow = true
@@ -690,7 +705,7 @@ public final class MenuBarController: NSObject, NSPopoverDelegate, NSWindowDeleg
         showFallbackControls()
     }
 
-    public func showPopover() {
+    @objc public func showPopover() {
         guard !quitting else { return }
         openingDeadline = CACurrentMediaTime() + 0.25
         NSApp.activate(ignoringOtherApps: true)
@@ -1235,7 +1250,7 @@ private struct PopoverHeader: View {
 
             Divider()
 
-            Button("退出 LumiLyric") {
+            Button("退出 Melo") {
                 onQuit()
             }
         } label: {

@@ -26,8 +26,8 @@ final class Iteration10Tests: XCTestCase {
     }
 
     func testPosterFilenameRejectsSeparatorsAndControlCharacters() {
-        XCTAssertEqual(LyricPosterPolicy.safeFilename(title: " /星海:流光\\?*\n "), "星海 流光 - LumiLyric.png")
-        XCTAssertEqual(LyricPosterPolicy.safeFilename(title: "../:"), "歌词海报 - LumiLyric.png")
+        XCTAssertEqual(LyricPosterPolicy.safeFilename(title: " /星海:流光\\?*\n "), "Melo 星海 流光.png")
+        XCTAssertEqual(LyricPosterPolicy.safeFilename(title: "../:"), "Melo 歌词海报.png")
         XCTAssertLessThan(LyricPosterPolicy.safeFilename(title: String(repeating: "星", count: 200)).utf8.count, 255)
         XCTAssertLessThan(LyricPosterPolicy.safeFilename(title: String(repeating: "👨‍👩‍👧‍👦", count: 60)).utf8.count, 255)
     }
@@ -35,7 +35,7 @@ final class Iteration10Tests: XCTestCase {
     @MainActor
     func testPosterRendererWritesOpaque1080By1440PNG() throws {
         let line = LyricLine(startTime: 0, text: "让这一刻的色彩，与专辑封面同频共振", translation: "Every colour in time.")
-        let content = LyricPosterContent(title: "星海流光", artist: "LumiLyric Studio",
+        let content = LyricPosterContent(title: "星海流光", artist: "Melo Studio",
                                         artwork: nil, palette: .default, lines: [line])
         let outputs = try LyricPosterStyle.allCases.map { style in
             let data = try XCTUnwrap(LyricShareCardExporter.png(content: content, style: style, showTranslation: true))

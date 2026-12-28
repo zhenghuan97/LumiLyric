@@ -12,7 +12,7 @@ public enum SpotifyBridgeError: Error, LocalizedError, Sendable, Equatable {
     public var errorDescription: String? {
         switch self {
         case .automationDenied:
-            return "未授予控制 Spotify 的自动化权限，请在「系统设置 → 隐私与安全性 → 自动化」中允许 LumiLyric 控制 Spotify。"
+            return "未授予控制 Spotify 的自动化权限，请在「系统设置 → 隐私与安全性 → 自动化」中允许 Melo 控制 Spotify。"
         case .timeout:
             return "连接 Spotify 超时，可能是 Spotify 暂时无响应，稍后会自动重试。"
         case .executionFailed(let message):

@@ -596,12 +596,12 @@ extension ListeningStatsCalculator {
     }
 
     private static let demoCatalog: [DemoCatalogEntry] = [
-        DemoCatalogEntry(title: "星海流光", artist: "LumiLyric Studio", album: "Starlit Sessions", source: .appleMusic),
+        DemoCatalogEntry(title: "星海流光", artist: "Melo Studio", album: "Starlit Sessions", source: .appleMusic),
         DemoCatalogEntry(title: "午夜航站楼", artist: "林间信使", album: "夜航", source: .neteaseMusic),
         DemoCatalogEntry(title: "霓虹雨巷", artist: "北岛信号", album: "霓虹雨巷", source: .spotify),
         DemoCatalogEntry(title: "纸飞机的夏天", artist: "晴天邮局", album: "夏日来信", source: .neteaseMusic),
         DemoCatalogEntry(title: "橙子汽水", artist: "晴天邮局", album: "夏日来信", source: .spotify),
-        DemoCatalogEntry(title: "银河慢车", artist: "LumiLyric Studio", album: "星海拾光", source: .appleMusic),
+        DemoCatalogEntry(title: "银河慢车", artist: "Melo Studio", album: "星海拾光", source: .appleMusic),
         DemoCatalogEntry(title: "雨后电台", artist: "林间信使", album: "夜航", source: .spotify),
         DemoCatalogEntry(title: "月光便利店", artist: "北岛信号", album: "霓虹雨巷", source: .appleMusic),
         DemoCatalogEntry(title: "云上漫步", artist: "薄荷星球", album: "漂浮日记", source: .neteaseMusic),

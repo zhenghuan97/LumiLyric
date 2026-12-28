@@ -224,7 +224,7 @@ public enum DemoTrackProvider {
     public static let track = TrackInfo(
         id: "lumilyric:demo:starlight_resonance",
         title: "星海流光 (Starlight Resonance)",
-        artist: "LumiLyric Studio",
+        artist: "Melo Studio",
         album: "Midnight Aurora",
         duration: 64.0,
         artworkURL: nil,
@@ -369,7 +369,7 @@ public enum DemoTrackProvider {
         TrackInfo(
             id: "lumilyric:demo:amber_rain",
             title: "琥珀微雨 (Amber Rain)",
-            artist: "LumiLyric Acoustic",
+            artist: "Melo Acoustic",
             album: "Warm Evening Sessions",
             duration: 54.0,
             artworkURL: nil,

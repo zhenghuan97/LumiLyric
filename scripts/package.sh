@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
+# Build, sign and install Melo. Keep the SwiftPM product and bundle ID stable for upgrades.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="LumiLyric"
+APP_NAME="Melo"
+SWIFT_PRODUCT="LumiLyric"
 BUNDLE_ID="com.zhenghuan.LumiLyric"
-INSTALL_PATH="${LUMILYRIC_INSTALL_PATH:-/Applications/${APP_NAME}.app}"
+DEFAULT_PATH="/Applications/${APP_NAME}.app"
+LEGACY_PATH="/Applications/LumiLyric.app"
+INSTALL_PATH="${MELO_INSTALL_PATH:-${LUMILYRIC_INSTALL_PATH:-$DEFAULT_PATH}}"
 [[ "$INSTALL_PATH" = /* ]] || INSTALL_PATH="$PWD/$INSTALL_PATH"
+
+bundle_id_at() {
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true
+}
 
 SIGN_IDENTITY="${SIGN_IDENTITY:-${CODESIGN_IDENTITY:-${LUMILYRIC_SIGN_IDENTITY:-}}}"
 if [[ -z "$SIGN_IDENTITY" ]]; then
@@ -24,20 +32,20 @@ if [[ "$INSTALL_PATH" != *.app || -L "$INSTALL_PATH" ]]; then
   exit 1
 fi
 
-STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lumilyric-pkg.XXXXXX")"
+STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/melo-pkg.XXXXXX")"
 trap 'rm -rf "$STAGING_DIR"' EXIT
 
 echo "==> [1/5] Building ${APP_NAME} (Release)..."
 cd "$ROOT_DIR"
 swift build -c release
 
-BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+BIN_PATH="$(swift build -c release --show-bin-path)/${SWIFT_PRODUCT}"
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "ERROR: Release binary not found at $BIN_PATH" >&2
   exit 1
 fi
 
-echo "==> [2/5] Generating vector AppIcon.icns..."
+echo "==> [2/5] Generating Melo AppIcon.icns..."
 ICONSET_DIR="${STAGING_DIR}/AppIcon.iconset"
 swift "${ROOT_DIR}/scripts/generate_icon.swift" "$ICONSET_DIR"
 iconutil -c icns "$ICONSET_DIR" -o "${STAGING_DIR}/AppIcon.icns"
@@ -71,9 +79,9 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.2.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>120</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -81,7 +89,7 @@ cat > "${BUNDLE_DIR}/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>LumiLyric 需要连接 Spotify 和 Apple Music 以获取当前播放歌曲、进度与封面，并支持上一首、播放/暂停与下一首控制。</string>
+    <string>${APP_NAME} 需要连接 Spotify 和 Apple Music 以获取当前播放歌曲、进度与封面，并支持上一首、播放/暂停与下一首控制。</string>
 </dict>
 </plist>
 EOF
@@ -90,17 +98,28 @@ echo "==> [4/5] Signing and verifying ${APP_NAME}.app..."
 codesign --force --deep --sign "$SIGN_IDENTITY" --timestamp=none "$BUNDLE_DIR"
 codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR"
 
-echo "==> [5/5] Installing to ${INSTALL_PATH}..."
+if [[ ( "$INSTALL_PATH" = "$DEFAULT_PATH" || "$INSTALL_PATH" = "$LEGACY_PATH" ) &&
+      -d "$LEGACY_PATH" && "$(bundle_id_at "$LEGACY_PATH")" = "$BUNDLE_ID" ]]; then
+  if pgrep -x LumiLyric >/dev/null; then
+    echo "Please quit LumiLyric before installing Melo so it can finish saving your data. Then run this script again." >&2
+    exit 1
+  fi
+  if [[ "$INSTALL_PATH" = "$DEFAULT_PATH" ]]; then
+    echo "==> Melo shares settings and history with LumiLyric. Do not run both apps together."
+    echo "==> After verifying Melo, move only the old ${LEGACY_PATH} to the Trash."
+  fi
+fi
+
+echo "==> [5/5] Installing ${APP_NAME} to ${INSTALL_PATH}..."
 mkdir -p "$(dirname "$INSTALL_PATH")"
 if [[ -e "$INSTALL_PATH" ]]; then
-  existing_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INSTALL_PATH/Contents/Info.plist" 2>/dev/null || true)"
-  if [[ "$existing_id" != "$BUNDLE_ID" ]]; then
+  if [[ "$(bundle_id_at "$INSTALL_PATH")" != "$BUNDLE_ID" ]]; then
     echo "ERROR: Refusing to replace a different application at $INSTALL_PATH." >&2
     exit 1
   fi
-  if [[ "$INSTALL_PATH" = "/Applications/${APP_NAME}.app" ]] && pgrep -x "$APP_NAME" >/dev/null; then
-    pkill -x "$APP_NAME" || true
-    sleep 0.4
+  if [[ "$INSTALL_PATH" = "$DEFAULT_PATH" ]] && pgrep -x "$APP_NAME" >/dev/null; then
+    echo "Please quit ${APP_NAME} and run this script again to finish upgrading." >&2
+    exit 1
   fi
   rm -rf "$INSTALL_PATH"
 fi
@@ -108,4 +127,4 @@ cp -R "$BUNDLE_DIR" "$INSTALL_PATH"
 
 codesign --verify --deep --strict --verbose=2 "$INSTALL_PATH"
 
-echo "==> Done! Installed and verified: ${INSTALL_PATH}"
+echo "==> ${APP_NAME} installed and verified: ${INSTALL_PATH}"

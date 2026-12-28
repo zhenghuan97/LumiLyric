@@ -59,7 +59,7 @@ final class SimulatedAudioBackend: AudioDeviceBackend {
 final class AudioDeviceManagerTests: XCTestCase {
     func testAudioDeviceIconPolicyClassifiesDevicesAccurately() {
         XCTAssertEqual(
-            AudioDeviceIconPolicy.symbol(name: "郑欢的 AirPods Pro", transportType: kAudioDeviceTransportTypeBluetooth),
+            AudioDeviceIconPolicy.symbol(name: "我的 AirPods Pro", transportType: kAudioDeviceTransportTypeBluetooth),
             "airpodspro"
         )
         XCTAssertEqual(

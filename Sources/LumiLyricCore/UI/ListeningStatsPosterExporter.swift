@@ -29,7 +29,7 @@ struct ListeningReport: Identifiable {
     var previewNotice: String? { isPreview ? "示例数据 · 不会写入真实统计" : nil }
 
     func filename(for period: ListeningStatsPeriod) -> String {
-        "LumiLyric \(isPreview ? "示例-" : "")\(period.title)听歌报告.png"
+        "Melo \(isPreview ? "示例-" : "")\(period.title)听歌报告.png"
     }
 }
 
@@ -72,7 +72,7 @@ struct ListeningReportPreview: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack {
-                Text("分享听歌报告").font(.headline)
+                Text("Melo 听歌报告").font(.headline)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -111,6 +111,7 @@ struct ListeningReportPreview: View {
         }
         .padding(20)
         .frame(width: 365)
+        .navigationTitle("Melo 听歌报告")
         .onChange(of: period, initial: true) {
             let summary = report.summary(for: period)
             guard summary.rangeTotalSeconds > 0 || summary.rangeTrackCount > 0 else {
@@ -129,7 +130,7 @@ struct ListeningReportPreview: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = report.filename(for: period)
-        panel.title = "保存听歌报告"
+        panel.title = "保存 Melo 听歌报告"
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
             do {
@@ -174,13 +175,7 @@ private struct ListeningStatsPoster: View {
 
     private var heading: some View {
         HStack(spacing: 10) {
-            Image(systemName: "waveform")
-                .font(.system(size: 19, weight: .bold))
-                .frame(width: 35, height: 35)
-                .background(.linearGradient(colors: [.cyan, .indigo, .purple],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: .rect(cornerRadius: 10))
-            Text("LumiLyric").font(.system(size: 20, weight: .bold))
+            MeloBrand(size: 36)
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
                 Text("\(period.title)听歌报告" + (isPreview ? " · 示例" : ""))

@@ -111,7 +111,7 @@ public final class LyricsViewModel: ObservableObject {
 
     public var activePlayerSource: MusicPlayerSource? { players.activeSource }
     public var playerConnectionStatus: PlaybackStatus { players.snapshot.status }
-    /// How LumiLyric currently reads NetEase Music, shown in Settings.
+    /// How Melo currently reads NetEase Music, shown in Settings.
     @Published public private(set) var netEaseConnection: NetEaseConnectionState = .disabled
 
     public func displayText(_ text: String) -> String {

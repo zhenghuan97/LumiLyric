@@ -130,7 +130,7 @@ final class ListeningStatsTests: XCTestCase {
         let (store, _, dir) = makeTempStore(calendar: calendar)
         defer { try? FileManager.default.removeItem(at: dir) }
         let tracker = ListeningSessionTracker(store: store)
-        let track = makeTrack("星海流光", artist: "LumiLyric Studio")
+        let track = makeTrack("星海流光", artist: "Melo Studio")
         let start = makeDate(2024, 6, 15, 10, 0, 0, calendar: calendar)
 
         feed(tracker, track: track, at: start)
@@ -147,12 +147,12 @@ final class ListeningStatsTests: XCTestCase {
         let trackKey = TrackListeningStat.canonicalKey(title: track.title, artist: track.artist, source: .spotify)
         let stat = record?.topTracks[trackKey]
         XCTAssertEqual(stat?.title, "星海流光")
-        XCTAssertEqual(stat?.artist, "LumiLyric Studio")
+        XCTAssertEqual(stat?.artist, "Melo Studio")
         XCTAssertEqual(stat?.album, "Album")
         XCTAssertEqual(stat?.source, .spotify)
         XCTAssertEqual(stat?.seconds ?? -1, 5, accuracy: 0.0001)
         XCTAssertEqual(stat?.playCount, 0)
-        XCTAssertEqual(record?.topArtists["LumiLyric Studio"] ?? -1, 5, accuracy: 0.0001)
+        XCTAssertEqual(record?.topArtists["Melo Studio"] ?? -1, 5, accuracy: 0.0001)
         XCTAssertEqual(record?.trackPlayCount, 0)
     }
 
@@ -812,7 +812,7 @@ final class ListeningStatsTests: XCTestCase {
         let tracker = ListeningSessionTracker(store: store)
         let track = makeTrack(
             "星海流光",
-            artist: "LumiLyric Studio",
+            artist: "Melo Studio",
             album: "Starlit Sessions",
             duration: 180,
             source: .appleMusic
@@ -835,12 +835,12 @@ final class ListeningStatsTests: XCTestCase {
         let key = TrackListeningStat.canonicalKey(title: track.title, artist: track.artist, source: .appleMusic)
         let stat = record?.topTracks[key]
         XCTAssertEqual(stat?.title, "星海流光")
-        XCTAssertEqual(stat?.artist, "LumiLyric Studio")
+        XCTAssertEqual(stat?.artist, "Melo Studio")
         XCTAssertEqual(stat?.album, "Starlit Sessions")
         XCTAssertEqual(stat?.source, .appleMusic)
         XCTAssertEqual(stat?.seconds ?? -1, 12, accuracy: 0.0001)
         XCTAssertEqual(stat?.playCount, 0)
-        XCTAssertEqual(record?.topArtists["LumiLyric Studio"] ?? -1, 12, accuracy: 0.0001)
+        XCTAssertEqual(record?.topArtists["Melo Studio"] ?? -1, 12, accuracy: 0.0001)
         // Flushing clean state is a harmless no-op that still reports success.
         XCTAssertTrue(reloaded.flush(now: start.addingTimeInterval(120)))
     }
@@ -1283,10 +1283,10 @@ final class ListeningStatsTests: XCTestCase {
 
         let topTrack = summary.topTracks.first
         XCTAssertEqual(topTrack?.title, "星海流光")
-        XCTAssertEqual(topTrack?.artist, "LumiLyric Studio")
+        XCTAssertEqual(topTrack?.artist, "Melo Studio")
         XCTAssertLessThanOrEqual(summary.topTracks.count, 8)
         XCTAssertLessThanOrEqual(summary.topArtists.count, 8)
-        XCTAssertEqual(summary.topArtists.first?.artist, "LumiLyric Studio")
+        XCTAssertEqual(summary.topArtists.first?.artist, "Melo Studio")
     }
 
     // MARK: 12. LyricsViewModel Integration

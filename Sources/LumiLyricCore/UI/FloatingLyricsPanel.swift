@@ -320,7 +320,7 @@ public final class FloatingLyricsController: NSObject {
     private static func makeLyricsPanel() -> FloatingNSPanel {
         let window = FloatingNSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                      backing: .buffered, defer: false)
-        window.title = "LumiLyric 桌面歌词"
+        window.title = "Melo 桌面歌词"
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
