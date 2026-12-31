@@ -63,7 +63,8 @@
 
 ### 📊 听歌统计与极光听歌报告
 
-- **听歌统计**：完全本地记录每日听歌数据，提供 7 天 / 30 天可交互柱状图、Spotify / Apple Music / 网易云三播放器占比、24 小时时段洞察，以及最爱歌手与单曲排行。
+- **听歌统计**：默认在本机记录每日听歌数据，提供 7 天 / 30 天可交互柱状图、Spotify / Apple Music / 网易云三播放器占比、24 小时时段洞察，以及最爱歌手与单曲排行。
+- **MeloSync 多端同步** 默认关闭。让家里的 Mac、公司的 Mac 和 iPhone 接入同一个服务器后，可查看跨设备去重后的听歌时长、播放次数、曲目数、趋势与排行。断网时本机统计继续工作。
 - **1080×1440 极光听歌报告海报**：一键把统计摘要导出为与歌词海报同规格的 2× 离屏渲染不透明 PNG，可直接复制或保存分享。
 
 ### 🪶 零 Electron 的极致省电与智能避让
@@ -130,7 +131,7 @@
 
 ### 一键编译安装
 
-Melo 1.2.2（Build 122）沿用原仓库，克隆地址仍为 `https://github.com/zhenghuan97/LumiLyric.git`。首次安装请执行以下命令。已有源码的用户可在更新后从 `./scripts/package.sh` 开始。
+Melo 1.3.0（Build 130）沿用原仓库，克隆地址仍为 `https://github.com/zhenghuan97/LumiLyric.git`。首次安装请执行以下命令。已有源码的用户可在更新后从 `./scripts/package.sh` 开始。
 
 **从旧版升级时，请先退出 LumiLyric，并沿用原来的签名身份。** Melo 保留了 `com.zhenghuan.LumiLyric`、原有偏好设置键和 `~/Library/Application Support/LumiLyric/` 目录，继续读取原有主题、歌词偏移、金句本与听歌统计。两版共用数据，请勿同时运行或清理旧版数据。
 
@@ -182,6 +183,15 @@ SIGN_IDENTITY="Apple Development 证书的完整显示名或指纹" ./scripts/pa
 - **桌面歌词**：拖动即可移动并自动记忆位置；「鼠标靠近时」可选择显示控制按钮或仅淡化；开启点击穿透后按住 `⌥` 可临时拖动与点击控件。
 - **刘海下显示歌词**：默认收起态也会在刘海下方显示单行歌词，可在「设置 → 显示位置」或主控面板的「更多操作」菜单关闭。
 
+### 用 MeloSync 汇总多台设备的听歌记录
+
+1. 在自己的 MeloSync 服务上为每台 Mac 单独创建设备令牌。在 Melo 的「设置 → 多端同步」中打开开关，填写服务器根地址、本机名称并粘贴令牌。建议使用 HTTPS。本机和受信任局域网调试时可使用 HTTP，公网地址需要 HTTPS。
+2. 点击「保存设置」和「测试连接」。连接测试会使用令牌请求当天汇总。令牌保存在本机钥匙串中，更换服务器时需重新粘贴。若令牌已撤销，自动上传会暂停，在此处点击「更换」即可更新。
+3. 在「听歌统计」切到「全部设备」，按今天、近 7 天、近 30 天或全部时间查看汇总。服务器按北京时间统计，设备按名称分组，建议使用「家里 Mac」「公司 Mac」等不同名称。断网时可查看本次打开页面后缓存的汇总，或切回「本机」。
+4. 每次有效播放在切歌或停止后自动同步。离线时保留最近 5,000 条待传记录，恢复连接后自动重试。「立即同步」也会补传启用后保存的精确明细，多次点击不会重复计数。旧版只保留按天汇总和部分排行，没有单次播放时间，仍可在「本机」查看。
+
+同步队列和精确明细分别存放在 `~/Library/Application Support/LumiLyric/` 下的 `melosync-queue.json` 与 `melosync-history/`，按服务器隔离。原有的 `listening-stats.json` 和本机导出格式保持不变。关闭开关会停止自动同步。「清除」会删除本机钥匙串里的令牌。在听歌统计中清空本机记录也会删除本机待传队列和精确明细，服务器已收到的记录需在 MeloSync 中另行管理。
+
 ### 开发与测试
 
 ```bash
@@ -192,9 +202,9 @@ test_home="$(mktemp -d)"
 HOME="$test_home" CFFIXED_USER_HOME="$test_home" swift test
 ```
 
-- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **273 项 XCTest** 覆盖多播放器仲裁、状态查询重试、封面缓存与 AppleEvent 调度、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
+- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **292 项 XCTest** 覆盖多播放器仲裁、状态查询重试、封面缓存与 AppleEvent 调度、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合、海报导出与 MeloSync 的接口契约、离线重试、幂等补传和断网回退等。同步测试使用模拟钥匙串和模拟 HTTP 响应。
 - 若在受限沙箱终端中 SwiftPM 报 `sandbox-exec: Operation not permitted`，给上述命令追加 `--disable-sandbox` 即可。
-- 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
+- 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `listeningStats` / `meloSync` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
 
 ### 找不到菜单栏图标？（Ice / Bartender 用户）
 
@@ -208,7 +218,7 @@ open -a /Applications/Melo.app
 
 ### 卸载
 
-先在设置中关闭「登录时打开」，再右键点击菜单栏图标并选择「退出 Melo」。在 Finder 中将 `/Applications/Melo.app` 移到废纸篓。偏好设置、金句本与听歌统计会保留，方便以后重新安装。
+如已配置多端同步，可先在「设置 → 多端同步」中清除设备令牌。在设置中关闭「登录时打开」，再右键点击菜单栏图标并选择「退出 Melo」。在 Finder 中将 `/Applications/Melo.app` 移到废纸篓。偏好设置、金句本与听歌统计会保留，方便以后重新安装。
 
 只有在确定要**永久删除 Melo 与旧版共用的全部数据**时，才执行以下命令。请先备份金句本与听歌统计。
 
@@ -295,7 +305,7 @@ A：「登录时打开」依赖 `SMAppService`，只对安装于 `/Applications`
 A：可以。右键菜单或「设置 → 通用 → 演示模式」开启演示模式，内置演示曲「星海流光 (Starlight Resonance)」与演示歌单，支持歌词、海报、沉浸模式、黑胶与全部形态预览。
 
 **Q：应用会收集或上传数据吗？**
-A：Melo 没有遥测或账号系统，听歌统计与最近播放记录保存在本机。搜索歌词或封面时，会向网易云音乐、LRCLIB 或 Apple 的公开接口发送匹配歌曲所需的信息（如歌手、歌名），并从相应的图片服务加载封面。
+A：Melo 没有遥测或账号系统，默认只在本机保存听歌统计和最近播放记录。启用多端同步后，Melo 会向你指定的服务器发送曲目、歌手、专辑、平台、播放时间、时长、事件编号和设备信息。搜索歌词或封面时，会向网易云音乐、LRCLIB 或 Apple 的公开接口发送匹配歌曲所需的信息（如歌手、歌名），并从相应的图片服务加载封面。
 
 ---
 
@@ -307,11 +317,11 @@ Sources/
   LumiLyricCore/
     Engine/                  多播放器桥接、网易云 Now Playing helper、歌词解析/缓存/搜词、
                              播放时间轴、睡眠定时、CoreAudio 设备与音量、自动避让、全局快捷键、
-                             听歌统计聚合与会话追踪
+                             听歌统计聚合、会话追踪与可选的 MeloSync 多端同步
     Models/                  主题配置与预设、曲目与歌词模型
     UI/                      菜单栏主控面板、刘海灵动岛、桌面悬浮歌词与黑胶、
                              全屏沉浸窗口、设置中心、听歌统计与图表、歌词/听歌报告海报导出
-Tests/LumiLyricTests/        273 项 XCTest 单元测试
+Tests/LumiLyricTests/        292 项 XCTest 单元测试
 scripts/
   package.sh                 构建、签名、严格验签并安装到 /Applications/Melo.app
   generate_icon.swift        生成 Melo 全尺寸 SwiftUI 声波图标

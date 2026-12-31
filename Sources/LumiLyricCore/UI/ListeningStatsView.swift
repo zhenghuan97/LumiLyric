@@ -107,7 +107,7 @@ enum ListeningStatsAlert: Equatable {
     var title: String { self == .confirmClear ? "清空全部听歌记录？" : "操作失败" }
     var message: String {
         switch self {
-        case .confirmClear: "所有日期的听歌时长、曲目和排行榜都会被删除，无法撤销。建议先导出 JSON 备份。"
+        case .confirmClear: "本机听歌统计、同步明细和待传记录将被清空，无法撤销。服务器上的记录不受影响。建议先导出本机统计。"
         case .failure(let message): message
         }
     }
@@ -120,30 +120,67 @@ enum ListeningStatsAlert: Equatable {
 
 struct ListeningStatsView: View {
     @ObservedObject var store: ListeningStatsStore
+    @ObservedObject var sync: MeloSyncModel
     let isVisible: Bool
 
+    @StateObject private var cloud = MeloSyncStatsModel()
+    @State private var refreshCount = 0
     @State private var selection = ListeningStatsState()
     @State private var summary = ListeningStatsSummary()
     @State private var report: ListeningReport?
     @State private var alert: ListeningStatsAlert?
 
+    private struct Request: Equatable {
+        let active: Bool
+        let scope: MeloSyncStatsModel.Scope
+        let period: ListeningStatsPeriod
+        let refresh: Int
+    }
+
+    private var request: Request {
+        Request(active: isVisible && sync.status.isConfigured, scope: cloud.scope,
+                period: cloud.period, refresh: refreshCount)
+    }
+
     var body: some View {
         ScrollView {
-            ListeningStatsDashboard(
-                selection: $selection, summary: summary, hasRecords: !store.days.isEmpty,
-                warning: selection.isPreview ? nil : store.lastSaveError ?? store.loadWarning,
-                share: { report = ListeningReport(store: store, selection: selection) },
-                export: exportJSON, clear: { alert = .confirmClear }
-            )
+            VStack(spacing: 0) {
+                if sync.status.isConfigured {
+                    MeloSyncStatsHeader(model: cloud) { refreshCount &+= 1 }
+                }
+                if sync.status.isConfigured && cloud.scope == .all {
+                    MeloSyncDashboard(model: cloud)
+                } else {
+                    ListeningStatsDashboard(
+                        selection: $selection, summary: summary, hasRecords: !store.days.isEmpty,
+                        warning: selection.isPreview ? nil : store.lastSaveError ?? store.loadWarning,
+                        share: { report = ListeningReport(store: store, selection: selection) },
+                        export: exportJSON, clear: { alert = .confirmClear },
+                        syncEnabled: sync.status.isConfigured
+                    )
+                }
+            }
             .frame(maxWidth: 900)
             .frame(maxWidth: .infinity)
+        }
+        .task(id: request) {
+            if request.active { await cloud.refresh(from: sync.service) }
+        }
+        .onChange(of: sync.revision) { cloud.reset() }
+        .onChange(of: cloud.scope) { refresh() }
+        .onChange(of: selection.range) { cloud.period = .range(selection.range) }
+        .onChange(of: cloud.period) {
+            if case .range(let range) = cloud.period { selection.range = range }
         }
         .onChange(of: isVisible, initial: true) { refresh() }
         .onChange(of: selection) { refresh() }
         .onChange(of: store.revision) {
             if !selection.isPreview { refresh() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refresh()
+            refreshCount &+= 1
+        }
         .sheet(item: $report) { ListeningReportPreview(report: $0) }
         .alert(alert?.title ?? "", isPresented: Binding(
             get: { alert != nil }, set: { if !$0 { alert = nil } }
@@ -163,7 +200,7 @@ struct ListeningStatsView: View {
     }
 
     private func refresh() {
-        guard isVisible else { return }
+        guard isVisible, !sync.status.isConfigured || cloud.scope == .local else { return }
         summary = selection.summary(store: store)
     }
 
@@ -193,6 +230,7 @@ struct ListeningStatsDashboard: View {
     let share: () -> Void
     let export: () -> Void
     let clear: () -> Void
+    var syncEnabled = false
 
     private var empty: Bool { selection.isEmpty(summary) }
 
@@ -262,31 +300,7 @@ struct ListeningStatsDashboard: View {
             }
 
             HStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    ForEach(StatsRange.allCases, id: \.self) { range in
-                        let selected = selection.range == range
-                        Button {
-                            selection.range = range
-                        } label: {
-                            Text(range.rawValue)
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .frame(width: 68, height: 24)
-                                .background {
-                                    if selected {
-                                        RoundedRectangle(cornerRadius: 6)
-                                            .fill(Color(nsColor: .controlBackgroundColor))
-                                            .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(3)
-                .background(.primary.opacity(0.065), in: .rect(cornerRadius: 8))
+                StatsSegments(values: StatsRange.allCases, selection: $selection.range) { $0.rawValue }
                 Spacer(minLength: 0)
                 if selection.isPreview {
                     StatsPill(title: "示例预览 · 不影响真实记录", icon: "sparkles")
@@ -309,7 +323,8 @@ struct ListeningStatsDashboard: View {
             Text("这段时间还没有听歌记录")
                 .font(.system(size: 17, weight: .semibold))
                 .padding(.top, 18)
-            Text("播放任意歌曲即可自动按天记录听歌时长\n数据 100% 仅保存在本地")
+            Text(syncEnabled ? "播放歌曲后自动记录，切歌或停止时同步有效播放。"
+                             : "播放任意歌曲即可自动按天记录听歌时长\n数据 100% 仅保存在本地")
                 .font(.system(size: 13)).lineSpacing(5)
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
                 .padding(.top, 9)
@@ -376,7 +391,39 @@ struct ListeningStatsDashboard: View {
     }
 }
 
-private struct Metric: View {
+struct StatsSegments<Value: Hashable>: View {
+    let values: [Value]
+    @Binding var selection: Value
+    let label: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(values, id: \.self) { value in
+                let selected = value == selection
+                Button { selection = value } label: {
+                    Text(label(value))
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .frame(width: 68, height: 24)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color(nsColor: .controlBackgroundColor))
+                                    .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(.primary.opacity(0.065), in: .rect(cornerRadius: 8))
+    }
+}
+
+struct Metric: View {
     let title: String
     let icon: String
     let tint: Color
@@ -469,7 +516,7 @@ private struct StatsCard: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func statsCard(padding: CGFloat = 16) -> some View {
         modifier(StatsCard(padding: padding))
     }
@@ -512,7 +559,7 @@ extension ListeningStatsSummary {
     }
 }
 
-private struct StatsRanking: View {
+struct StatsRanking: View {
     let title: String
     let icon: String
     let tint: Color
@@ -523,7 +570,7 @@ private struct StatsRanking: View {
             HStack {
                 StatsHeading(title: title, icon: icon, tint: tint)
                 Spacer(minLength: 0)
-                Text("TOP 5").font(.system(size: 10, weight: .bold, design: .rounded))
+                Text("前 5 名").font(.system(size: 10, weight: .bold, design: .rounded))
                     .foregroundStyle(.secondary)
             }
             if entries.isEmpty {

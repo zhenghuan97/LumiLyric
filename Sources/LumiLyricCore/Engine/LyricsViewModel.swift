@@ -59,6 +59,7 @@ public final class LyricsViewModel: ObservableObject {
     public let sleepTimer: SleepTimerController
     public let quotesStore: LyricQuotesStore
     public let statsStore: ListeningStatsStore
+    let meloSync: MeloSyncModel
     public var listeningStatsStore: ListeningStatsStore { statsStore }
     private var listeningTracker: ListeningSessionTracker
 
@@ -216,6 +217,7 @@ public final class LyricsViewModel: ObservableObject {
         self.quotesStore = quotesStore ?? LyricQuotesStore()
         let resolvedStatsStore = statsStore ?? ListeningStatsStore()
         self.statsStore = resolvedStatsStore
+        self.meloSync = MeloSyncModel(store: resolvedStatsStore)
         self.listeningTracker = ListeningSessionTracker(store: resolvedStatsStore)
 
         self.themeStore.objectWillChange
@@ -341,6 +343,12 @@ public final class LyricsViewModel: ObservableObject {
         audioDeviceManager.start()
         syncLaunchAtLoginState()
         updateMenuBarTickerState()
+    }
+
+    /// Finish a qualified play and wait only for local persistence, never a network request.
+    public func prepareSyncForTermination() async {
+        listeningTracker.ingest(status: .notRunning, track: nil, isDemoMode: isDemoMode)
+        await meloSync.waitForStorage()
     }
 
     public func stop() {

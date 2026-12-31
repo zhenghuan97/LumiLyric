@@ -1,5 +1,12 @@
 import Foundation
 
+struct ListeningPlay: Sendable {
+    let track: TrackInfo
+    let source: MusicPlayerSource
+    let start: Date
+    var seconds: Double
+}
+
 /// Pure, event-driven listening session tracker.
 ///
 /// The tracker never creates timers or background tasks: `LyricsViewModel` forwards the existing
@@ -45,6 +52,10 @@ public final class ListeningSessionTracker {
     private var currentTrackKey: String?
     private var currentTrackEffectiveSeconds: Double = 0
     private var hasCountedCurrentPlay = false
+    private var firstCreditedStart: Date?
+    private var pendingPlay: ListeningPlay?
+    private var reportPlay: ((ListeningPlay, Bool) -> Void)?
+    private var savedSeconds: Double = 0
 
     public init(store: ListeningStatsStore) {
         self.store = store
@@ -62,6 +73,7 @@ public final class ListeningSessionTracker {
         if clearGeneration != store.clearGeneration {
             clearGeneration = store.clearGeneration
             lastRecordedTimestamp = nil
+            pendingPlay = nil
             resetTrackTracking()
         }
 
@@ -79,6 +91,7 @@ public final class ListeningSessionTracker {
             _ = store.flush(now: now)
             if status == .paused, let pausedTrack = track {
                 // Pause keeps per-track progress so resuming the same song never double counts.
+                checkpoint()
                 updateTrackTracking(track: pausedTrack, source: source ?? pausedTrack.source, now: now)
             } else {
                 resetTrackTracking()
@@ -100,9 +113,9 @@ public final class ListeningSessionTracker {
             if store.hasPendingChanges {
                 _ = store.flush(now: now)
             }
+            resetTrackTracking()
             currentTrackKey = trackKey
-            currentTrackEffectiveSeconds = 0
-            hasCountedCurrentPlay = false
+            reportPlay = store.onPlay
             lastRecordedTimestamp = now
             store.markPlaybackActivity(at: now)
             return
@@ -110,6 +123,7 @@ public final class ListeningSessionTracker {
 
         guard let lastTimestamp = lastRecordedTimestamp else {
             // First sample of a new playing session (or resume after pause for the same track).
+            if firstCreditedStart == nil { reportPlay = store.onPlay }
             lastRecordedTimestamp = now
             store.markPlaybackActivity(at: now)
             return
@@ -136,6 +150,7 @@ public final class ListeningSessionTracker {
             seconds: delta,
             now: now
         )
+        if firstCreditedStart == nil { firstCreditedStart = lastTimestamp }
         currentTrackEffectiveSeconds += delta
 
         let duration = track.duration
@@ -145,6 +160,14 @@ public final class ListeningSessionTracker {
         if !hasCountedCurrentPlay && currentTrackEffectiveSeconds + 1e-9 >= playThreshold {
             hasCountedCurrentPlay = true
             store.recordTrackPlay(track: track, source: resolvedSource, now: now)
+            if reportPlay != nil, let start = firstCreditedStart {
+                pendingPlay = ListeningPlay(track: track, source: resolvedSource, start: start,
+                                            seconds: currentTrackEffectiveSeconds)
+                checkpoint()
+            }
+        } else if pendingPlay != nil {
+            pendingPlay?.seconds = currentTrackEffectiveSeconds
+            if currentTrackEffectiveSeconds - savedSeconds >= 30 { checkpoint() }
         }
 
         lastRecordedTimestamp = now
@@ -160,13 +183,23 @@ public final class ListeningSessionTracker {
             if store.hasPendingChanges {
                 _ = store.flush(now: now)
             }
+            resetTrackTracking()
             currentTrackKey = key
-            currentTrackEffectiveSeconds = 0
-            hasCountedCurrentPlay = false
         }
     }
 
+    private func checkpoint() {
+        guard let pendingPlay, pendingPlay.seconds > savedSeconds else { return }
+        reportPlay?(pendingPlay, false)
+        savedSeconds = pendingPlay.seconds
+    }
+
     private func resetTrackTracking() {
+        if let pendingPlay { reportPlay?(pendingPlay, true) }
+        reportPlay = nil
+        pendingPlay = nil
+        firstCreditedStart = nil
+        savedSeconds = 0
         currentTrackKey = nil
         currentTrackEffectiveSeconds = 0
         hasCountedCurrentPlay = false

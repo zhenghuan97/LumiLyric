@@ -13,6 +13,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
     case lyrics
     case quotes
     case listeningStats
+    case meloSync
     case general
 
     public var id: String { rawValue }
@@ -25,6 +26,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .lyrics: return "歌词与同步"
         case .quotes: return "金句本"
         case .listeningStats: return "听歌统计"
+        case .meloSync: return "多端同步"
         case .general: return "通用"
         }
     }
@@ -37,6 +39,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .lyrics: return "music.note.list"
         case .quotes: return "bookmark.fill"
         case .listeningStats: return "chart.bar.xaxis"
+        case .meloSync: return "arrow.triangle.2.circlepath.icloud.fill"
         case .general: return "gearshape.fill"
         }
     }
@@ -49,6 +52,7 @@ public enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .lyrics: return Color(red: 1.0, green: 0.584, blue: 0.0)         // #FF9500
         case .quotes: return Color(red: 0.95, green: 0.36, blue: 0.52)        // warm rose
         case .listeningStats: return .indigo
+        case .meloSync: return .blue
         case .general: return Color(red: 0.557, green: 0.557, blue: 0.576)    // #8E8E93
         }
     }
@@ -284,7 +288,10 @@ public struct SettingsRootView: View {
                 case .quotes:
                     quotesDetail
                 case .listeningStats:
-                    ListeningStatsView(store: viewModel.statsStore, isVisible: visibilityState.isVisible)
+                    ListeningStatsView(store: viewModel.statsStore, sync: viewModel.meloSync,
+                                       isVisible: visibilityState.isVisible)
+                case .meloSync:
+                    MeloSyncSettings(model: viewModel.meloSync)
                 case .general:
                     generalDetail
                 }
@@ -1023,7 +1030,8 @@ public struct SettingsRootView: View {
             statusLabel = "未检测到运行中的播放器"
             statusColor = .secondary.opacity(0.45)
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.2"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "130"
 
         return Form {
             Section("播放器") {
@@ -1131,7 +1139,7 @@ public struct SettingsRootView: View {
 
             Section("关于 Melo") {
                 LabeledContent("Melo") {
-                    Text("版本 \(version)")
+                    Text("版本 \(version)（构建 \(build)）")
                         .font(.system(size: 12.5).monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

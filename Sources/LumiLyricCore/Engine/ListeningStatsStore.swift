@@ -171,7 +171,7 @@ public enum StatsRange: String, CaseIterable, Sendable {
     }
 }
 
-public struct DailyBarPoint: Sendable, Equatable, Identifiable {
+public struct DailyBarPoint: Sendable, Equatable, Identifiable, Decodable {
     public let dayKey: String
     public let date: Date
     public let weekdayLabel: String
@@ -741,6 +741,8 @@ public final class ListeningStatsStore: ObservableObject {
     private var lastPersistenceTimestamp: Date?
     /// Invalidates playback anchors only after an explicit clear succeeds on disk.
     private(set) var clearGeneration = 0
+    var onPlay: ((ListeningPlay, _ finished: Bool) -> Void)?
+    var onClear: (() -> Void)?
 
     public init(storageURL: URL? = nil, calendar: Calendar = .current) {
         self.storageURL = storageURL ?? Self.defaultStorageURL
@@ -916,6 +918,7 @@ public final class ListeningStatsStore: ObservableObject {
             try data.write(to: storageURL, options: .atomic)
             document = empty
             clearGeneration &+= 1
+            onClear?()
             isDirty = false
             lastPersistenceTimestamp = Date()
             lastSaveError = nil
