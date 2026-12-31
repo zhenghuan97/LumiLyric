@@ -1023,7 +1023,7 @@ public struct SettingsRootView: View {
             statusLabel = "未检测到运行中的播放器"
             statusColor = .secondary.opacity(0.45)
         }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2.2"
 
         return Form {
             Section("播放器") {

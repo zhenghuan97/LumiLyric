@@ -67,12 +67,23 @@ extension AppleMusicArtworkTests {
         manager.loadArtwork(for: song)
         XCTAssertTrue(manager.currentImage === first)
         _ = try await rendered(b, by: manager)
-        XCTAssertEqual(calls.withLock { $0 }, [song.title, "B", "C", "B"])
-        var offline = loader
-        offline.native = { _ in nil }
-        let restarted = ArtworkManager(loader: offline, disk: ArtworkDiskCache(directory: dir))
+        XCTAssertEqual(calls.withLock { $0 }, [song.title, "B", "C"])
+        let restarted = ArtworkManager(loader: loader, disk: ArtworkDiskCache(directory: dir))
         _ = try await rendered(song, by: restarted)
         XCTAssertEqual(restarted.palette, manager.palette)
+        XCTAssertEqual(calls.withLock { $0 }, [song.title, "B", "C"])
+    }
+
+    func testAppleMusicDiskHitSkipsAllScriptsAndDownloads() async throws {
+        let disk = ArtworkDiskCache(directory: temporaryDirectory())
+        let data = try imageData()
+        await disk.store(data, for: "album")
+        let loader = ArtworkLoader(native: { _ in XCTFail("Unexpected Music AppleEvent"); return nil },
+                                   mediaRemote: { _ in XCTFail(); return nil },
+                                   download: { _ in XCTFail(); return nil },
+                                   netEase: { _ in XCTFail(); return nil })
+        let hit = await loader.load(song, cache: (disk, "album"))
+        XCTAssertEqual(hit?.data, data)
     }
 
     @MainActor

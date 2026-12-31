@@ -29,6 +29,7 @@
 
 - 同时支持 **Spotify**、**Apple Music** 与 **网易云音乐**。任意播放器开始播放即自动跟随；多个来源同时播放时，优先跟随最近发生播放变化的来源，暂停中的播放器不会抢麦。
 - 可在「设置 → 通用 → 播放器」单独开关任意来源，并实时查看各播放器连接状态。
+- 播放中偶遇 Apple Music 或 Spotify 状态查询超时，歌词会继续走时。前两次失败后，Melo 分别等待 0.8 秒和 1.8 秒再重试，读到新进度即重新同步。连续三次失败后暂停校准。播放器明确暂停、停止或退出时立即更新状态。
 - **播放控制**：主控面板、刘海灵动岛、桌面悬浮条与全局快捷键都能播放/暂停、上一首/下一首、拖动进度；Spotify 与 Apple Music 额外支持随机播放与列表/单曲循环。
 - **网易云音乐免辅助功能**：曲目信息、进度与播放/暂停/上下曲/定位全部通过系统「正在播放」服务完成。macOS 15.4+ 上由系统自带的 Apple 签名 `osascript` 单 helper 流式读取，只在网易云运行时存在，网易云退出即清理，不留僵尸进程。辅助功能仅作为可选兜底，应用不会在首次启动时主动弹窗索取。
 
@@ -125,11 +126,11 @@
 - **构建工具**：Xcode 或 Xcode Command Line Tools（提供 `swift`、`codesign`、`iconutil`、`security`）；Swift 工具链 **5.9 及以上**（`// swift-tools-version: 5.9`），已通过 **Swift 6 语言模式**构建验证。
 - **零第三方依赖**：`Package.swift` 仅包含 `LumiLyricCore` 库、`LumiLyric` 可执行目标与 `LumiLyricTests` 测试目标，无需 Node.js、Electron、CocoaPods 或任何网络包管理器。
 - **硬件**：刘海灵动岛仅在带物理刘海的内建屏幕显示；外接显示器与非刘海 Mac 可正常使用桌面歌词、菜单栏歌词、迷你黑胶与全屏沉浸模式。
-- 搜词会访问 `music.163.com` 与 `lrclib.net`。Apple Music、网易云音乐和 Spotify 的封面会优先从播放器、系统「正在播放」和本机缓存读取。缺图时，应用会根据歌手与歌名向网易云音乐和 `itunes.apple.com` 查询，从对应的图片服务加载 600×600 封面。封面缓存在 `~/Library/Caches/LumiLyric/ArtworkCache/`，最多保留 120 张或 30 MB，达到任一上限时优先清理最久未使用的图片。
+- 搜词会访问 `music.163.com` 与 `lrclib.net`。Melo 优先从内存和磁盘缓存读取封面，再尝试播放器和系统「正在播放」。Apple Music 的状态查询优先于封面读取。缺图时，应用会根据歌手与歌名向网易云音乐和 `itunes.apple.com` 查询，从对应的图片服务加载 600×600 封面。封面缓存在 `~/Library/Caches/LumiLyric/ArtworkCache/`，最多保留 120 张或 30 MB，达到任一上限时优先清理最久未使用的图片。
 
 ### 一键编译安装
 
-Melo 1.2.0 沿用原仓库，克隆地址仍为 `https://github.com/zhenghuan97/LumiLyric.git`。首次安装请执行以下命令。已有源码的用户可在更新后从 `./scripts/package.sh` 开始。
+Melo 1.2.2（Build 122）沿用原仓库，克隆地址仍为 `https://github.com/zhenghuan97/LumiLyric.git`。首次安装请执行以下命令。已有源码的用户可在更新后从 `./scripts/package.sh` 开始。
 
 **从旧版升级时，请先退出 LumiLyric，并沿用原来的签名身份。** Melo 保留了 `com.zhenghuan.LumiLyric`、原有偏好设置键和 `~/Library/Application Support/LumiLyric/` 目录，继续读取原有主题、歌词偏移、金句本与听歌统计。两版共用数据，请勿同时运行或清理旧版数据。
 
@@ -191,7 +192,7 @@ test_home="$(mktemp -d)"
 HOME="$test_home" CFFIXED_USER_HOME="$test_home" swift test
 ```
 
-- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **262 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
+- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **273 项 XCTest** 覆盖多播放器仲裁、状态查询重试、封面缓存与 AppleEvent 调度、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
 - 若在受限沙箱终端中 SwiftPM 报 `sandbox-exec: Operation not permitted`，给上述命令追加 `--disable-sandbox` 即可。
 - 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
 
@@ -310,7 +311,7 @@ Sources/
     Models/                  主题配置与预设、曲目与歌词模型
     UI/                      菜单栏主控面板、刘海灵动岛、桌面悬浮歌词与黑胶、
                              全屏沉浸窗口、设置中心、听歌统计与图表、歌词/听歌报告海报导出
-Tests/LumiLyricTests/        262 项 XCTest 单元测试
+Tests/LumiLyricTests/        273 项 XCTest 单元测试
 scripts/
   package.sh                 构建、签名、严格验签并安装到 /Applications/Melo.app
   generate_icon.swift        生成 Melo 全尺寸 SwiftUI 声波图标

@@ -14,7 +14,7 @@ public enum SpotifyBridgeError: Error, LocalizedError, Sendable, Equatable {
         case .automationDenied:
             return "未授予控制 Spotify 的自动化权限，请在「系统设置 → 隐私与安全性 → 自动化」中允许 Melo 控制 Spotify。"
         case .timeout:
-            return "连接 Spotify 超时，可能是 Spotify 暂时无响应，稍后会自动重试。"
+            return "连接 Spotify 超时，请稍后在设置中点按「重新检测」。"
         case .executionFailed(let message):
             return message.isEmpty ? "与 Spotify 通信失败，请稍后重试。" : "Spotify 通信异常：\(message)"
         }
@@ -94,26 +94,45 @@ public final class SpotifyBridge: ObservableObject {
     private var launchObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
     private var calibrationTimer: Timer?
+    private var refreshRetry: Task<Void, Never>?
+    private static let retryDelays: [Duration] = [.milliseconds(800), .milliseconds(1800)]
+    private(set) var consecutiveRefreshFailures = 0
+    var isCalibrating: Bool { calibrationTimer?.isValid == true }
 
-    private var isFetching = false
+    private var refreshTask: Task<Void, Never>?
     private var pendingForceSnap = false
     private var fetchGeneration: UInt64 = 0
     private var isStarted = false
 
     // Serialized command queue to prevent out-of-order osascript races
     private var pendingCommands: [SpotifyCommand] = []
-    private var isExecutingCommands = false
+    private var commandTask: Task<Void, Never>?
 
     public let source: MusicPlayerSource
+    private let runner: PlayerScriptRunner
+    private let runningCheck: (() -> Bool)?
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    public init(source: MusicPlayerSource = .spotify) {
+    public convenience init(source: MusicPlayerSource = .spotify) {
+        self.init(source: source, runner: .shared)
+    }
+
+    init(source: MusicPlayerSource, runner: PlayerScriptRunner, runningCheck: (() -> Bool)? = nil,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.source = source
+        self.runner = runner
+        self.runningCheck = runningCheck
+        self.sleep = sleep
     }
 
     public func start() {
         stop()
         isStarted = true
+        if runningCheck == nil { observePlayer() }
+        refresh(forceSnap: true)
+    }
 
+    private func observePlayer() {
         distributedObserver = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(source == .spotify ? "com.spotify.client.PlaybackStateChanged" : "com.apple.Music.playerInfo"),
             object: nil,
@@ -152,28 +171,16 @@ public final class SpotifyBridge: ObservableObject {
             let terminatingPID = app.processIdentifier
             Task { @MainActor [weak self] in
                 guard let self, self.isStarted else { return }
-                self.fetchGeneration &+= 1
-                self.isFetching = false
-                self.pendingForceSnap = false
-                self.pendingCommands.removeAll()
-                self.isExecutingCommands = false
-                self.markSpotifyNotRunning()
+                self.markPlayerNotRunning()
                 let replacementRunning = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
                     .contains { !$0.isTerminated && $0.processIdentifier != terminatingPID }
                 if replacementRunning { self.refresh(forceSnap: true) }
             }
         }
-
-        refresh(forceSnap: true)
     }
 
     public func stop() {
         isStarted = false
-        fetchGeneration &+= 1
-        isFetching = false
-        pendingForceSnap = false
-        pendingCommands.removeAll()
-        isExecutingCommands = false
 
         if let observer = distributedObserver {
             DistributedNotificationCenter.default().removeObserver(observer)
@@ -188,7 +195,7 @@ public final class SpotifyBridge: ObservableObject {
             wsCenter.removeObserver(observer)
             terminateObserver = nil
         }
-        markSpotifyNotRunning()
+        markPlayerNotRunning()
     }
 
     public func clearError() {
@@ -198,59 +205,83 @@ public final class SpotifyBridge: ObservableObject {
     public func refresh(forceSnap: Bool = false) {
         guard isStarted else { return }
 
-        // Zero osascript spawning when Spotify is not running
-        if !isPlayerRunning() {
-            markSpotifyNotRunning()
+        guard isPlayerRunning() else {
+            markPlayerNotRunning()
             return
         }
 
-        if isFetching {
+        if refreshTask != nil {
             pendingForceSnap = pendingForceSnap || forceSnap
             return
         }
 
-        isFetching = true
+        refreshRetry?.cancel()
+        refreshRetry = nil
         let generation = fetchGeneration
-        let source = source
 
-        Task.detached(priority: .userInitiated) {
-            let result = Self.fetchPlayerStateBlocking(source: source)
-            await MainActor.run { [weak self] in
-                guard let self, self.isStarted, self.fetchGeneration == generation else { return }
-                defer {
-                    self.isFetching = false
-                    if self.isStarted && self.pendingForceSnap {
-                        self.pendingForceSnap = false
-                        self.refresh(forceSnap: true)
-                    }
+        refreshTask = Task { [weak self, source, runner] in
+            let result = await Self.fetchPlayerState(source: source, runner: runner)
+            guard let self, self.isStarted, self.fetchGeneration == generation else { return }
+            guard self.isPlayerRunning() else {
+                self.markPlayerNotRunning()
+                return
+            }
+            switch result {
+            case .success(let newSnapshot):
+                self.lastError = nil
+                let recovered = self.consecutiveRefreshFailures > 0
+                self.consecutiveRefreshFailures = 0
+                if newSnapshot.status == .notRunning {
+                    self.markPlayerNotRunning()
+                    return
                 }
-
-                switch result {
-                case .success(let newSnapshot):
-                    self.lastError = nil
-                    let trackChanged = self.snapshot.track?.id != newSnapshot.track?.id
-                    self.snapshot = newSnapshot
-                    self.reconfigureCalibrationTimer(for: newSnapshot.status)
-                    self.onSnapshotUpdate?(newSnapshot, forceSnap || trackChanged)
-                case .failure(let error):
-                    let message = self.message(for: error)
-                    self.lastError = message
-                    if self.snapshot.status == .notRunning || self.snapshot.status == .playing {
-                        let previous = self.snapshot
-                        let unavailable = SpotifySnapshot(
-                            status: previous.track == nil ? .stopped : .paused,
-                            track: previous.track,
-                            position: previous.position,
-                            sampledAt: CACurrentMediaTime()
-                        )
-                        self.snapshot = unavailable
-                        self.onSnapshotUpdate?(unavailable, true)
-                    }
-                    self.onError?(message)
-                    self.stopCalibrationTimer()
-                }
+                let trackChanged = self.snapshot.track?.id != newSnapshot.track?.id
+                self.snapshot = newSnapshot
+                self.reconfigureCalibrationTimer(for: newSnapshot.status)
+                self.onSnapshotUpdate?(newSnapshot, forceSnap || trackChanged || recovered)
+            case .failure(let error):
+                self.handleRefreshFailure(error)
+            }
+            guard self.fetchGeneration == generation else { return }
+            self.refreshTask = nil
+            if self.pendingForceSnap {
+                self.pendingForceSnap = false
+                self.refresh(forceSnap: true)
             }
         }
+    }
+
+    private func handleRefreshFailure(_ error: SpotifyBridgeError) {
+        let previous = snapshot
+        if previous.status == .playing {
+            consecutiveRefreshFailures += 1
+            if consecutiveRefreshFailures <= Self.retryDelays.count {
+                // Keep the last authoritative anchor. PlaybackTimeline advances it
+                // until we get a fresh sample or exhaust the retry budget.
+                let delay = Self.retryDelays[consecutiveRefreshFailures - 1]
+                refreshRetry = Task { [weak self, sleep] in
+                    do { try await sleep(delay) } catch { return }
+                    guard !Task.isCancelled, let self else { return }
+                    self.refreshRetry = nil
+                    self.refresh()
+                }
+                return
+            }
+        }
+
+        stopCalibrationTimer()
+        let message = message(for: error)
+        lastError = message
+        if previous.status == .notRunning || previous.status == .playing {
+            let now = CACurrentMediaTime()
+            let timeline = PlaybackTimeline(anchorPosition: previous.position, anchorMediaTime: previous.sampledAt,
+                                            duration: previous.track?.duration ?? 0, isPlaying: previous.status == .playing)
+            snapshot = SpotifySnapshot(status: previous.track == nil ? .stopped : .paused,
+                                       track: previous.track, position: timeline.rawPosition(at: now), sampledAt: now,
+                                       isShuffling: previous.isShuffling, repeatMode: previous.repeatMode)
+            onSnapshotUpdate?(snapshot, true)
+        }
+        onError?(message)
     }
 
     public func playPause() {
@@ -285,9 +316,9 @@ public final class SpotifyBridge: ObservableObject {
 
     public func fetchCurrentPlaylist() async -> PlaylistState? {
         guard source == .appleMusic, isPlayerRunning() else { return nil }
-        return await Task.detached(priority: .userInitiated) {
-            Self.fetchAppleMusicPlaylistBlocking()
-        }.value
+        let reply = await runner.run(.playlist, script: AppleMusicScript.playlist)
+        guard case .success(let output) = reply.result else { return nil }
+        return Self.parseAppleMusicPlaylist(output)
     }
 
     private func enqueueCommand(_ command: SpotifyCommand) {
@@ -309,13 +340,11 @@ public final class SpotifyBridge: ObservableObject {
     }
 
     private func drainCommandQueue() {
-        guard !isExecutingCommands, !pendingCommands.isEmpty else { return }
-        isExecutingCommands = true
+        guard commandTask == nil, !pendingCommands.isEmpty else { return }
         let next = pendingCommands.removeFirst()
-        let source = source
         let generation = fetchGeneration
 
-        Task.detached(priority: .userInitiated) {
+        commandTask = Task { [weak self, runner, source] in
             let body = next.appleScriptBody(for: source)
             let script = """
             if application id "\(source.bundleIdentifier)" is running then
@@ -324,27 +353,35 @@ public final class SpotifyBridge: ObservableObject {
                 end tell
             end if
             """
-            let result = Self.executeOSAScript(script, timeout: 2.0)
+            let result = await runner.run(.command, script: script, source: source).result
             try? await Task.sleep(nanoseconds: 120_000_000)
 
-            await MainActor.run { [weak self] in
-                guard let self, self.isStarted, self.fetchGeneration == generation else { return }
-                self.isExecutingCommands = false
-                if case .failure(let error) = result {
-                    let msg = self.message(for: error)
-                    self.lastError = msg
-                    self.onError?(msg)
-                }
-                if !self.pendingCommands.isEmpty {
-                    self.drainCommandQueue()
-                } else {
-                    self.refresh(forceSnap: true)
-                }
+            guard let self, self.isStarted, self.fetchGeneration == generation else { return }
+            self.commandTask = nil
+            if case .failure(let error) = result {
+                let msg = self.message(for: error)
+                self.lastError = msg
+                self.onError?(msg)
+            }
+            if !self.pendingCommands.isEmpty {
+                self.drainCommandQueue()
+            } else {
+                self.refresh(forceSnap: true)
             }
         }
     }
 
-    private func markSpotifyNotRunning() {
+    private func markPlayerNotRunning() {
+        fetchGeneration &+= 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        pendingForceSnap = false
+        pendingCommands.removeAll()
+        commandTask?.cancel()
+        commandTask = nil
+        refreshRetry?.cancel()
+        refreshRetry = nil
+        consecutiveRefreshFailures = 0
         stopCalibrationTimer()
         let empty = SpotifySnapshot(
             status: .notRunning,
@@ -371,7 +408,7 @@ public final class SpotifyBridge: ObservableObject {
         guard calibrationTimer == nil else { return }
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.calibrationTimer != nil else { return }
+                guard let self, self.calibrationTimer != nil, self.refreshRetry == nil else { return }
                 self.refresh(forceSnap: false)
             }
         }
@@ -386,7 +423,9 @@ public final class SpotifyBridge: ObservableObject {
     }
 
     private func isPlayerRunning() -> Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier).isEmpty
+        if let runningCheck { return runningCheck() }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleIdentifier)
+            .contains { !$0.isTerminated }
     }
 
     private func message(for error: SpotifyBridgeError) -> String {
@@ -399,19 +438,21 @@ public final class SpotifyBridge: ObservableObject {
             && (Int64(id) != nil || UInt64(id) != nil)
     }
 
-    nonisolated static func fetchAppleMusicArtwork(for track: TrackInfo) -> Data? {
+    nonisolated static func fetchAppleMusicArtwork(for track: TrackInfo, runner: PlayerScriptRunner = .shared) async -> Data? {
+        guard !Task.isCancelled else { return nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                         attributes: [.posixPermissions: 0o700])) != nil else { return nil }
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("artwork")
         let script = AppleMusicScript.artwork(track, file: file)
-        guard case .success(let result) = executeOSAScript(script, timeout: 4),
+        guard case .success(let result) = await runner.run(.artwork, script: script).result,
               result.trimmingCharacters(in: .whitespacesAndNewlines) == "ok" else { return nil }
         return try? Data(contentsOf: file)
     }
 
-    private nonisolated static func fetchPlayerStateBlocking(source: MusicPlayerSource) -> Result<SpotifySnapshot, SpotifyBridgeError> {
+    private nonisolated static func fetchPlayerState(source: MusicPlayerSource, runner: PlayerScriptRunner) async
+        -> Result<SpotifySnapshot, SpotifyBridgeError> {
         let metadata = source == .spotify
             ? """
             set tId to id of current track as string
@@ -465,12 +506,21 @@ public final class SpotifyBridge: ObservableObject {
         end tell
         """
 
-        let sampleTime = CACurrentMediaTime()
-        switch executeOSAScript(script, timeout: 2.0) {
+        let reply = await runner.run(.state, script: script, source: source)
+        switch reply.result {
         case .failure(let error):
             return .failure(error)
         case .success(let output):
-            return .success(parsePlayerState(output, source: source, sampleTime: sampleTime))
+            let sample = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            if sample != "NOT_RUNNING", sample != "STOPPED" {
+                // Truncated output or an unknown state is not an explicit pause.
+                let fields = sample.split(separator: "\u{1f}", maxSplits: 7, omittingEmptySubsequences: false)
+                let states = ["playing", "paused", "fast forwarding", "rewinding", "podcast", "advertisement"]
+                guard fields.count == 8, states.contains(fields[0].lowercased()) else {
+                    return .failure(.executionFailed(""))
+                }
+            }
+            return .success(parsePlayerState(sample, source: source, sampleTime: reply.sampledAt))
         }
     }
 
@@ -538,7 +588,7 @@ public final class SpotifyBridge: ObservableObject {
             )
         }
 
-        let status: PlaybackStatus = stateRaw.contains("playing") ? .playing : .paused
+        let status: PlaybackStatus = stateRaw == "paused" ? .paused : .playing
         let fallback = pid.map { "pid:\($0)" } ?? databaseID.map { "db:\($0)" } ?? "\(artist)-\(title)-\(album)"
         var track = TrackInfo(
             id: source == .spotify
@@ -563,11 +613,6 @@ public final class SpotifyBridge: ObservableObject {
             isShuffling: parsedShuffle,
             repeatMode: parsedRepeat
         )
-    }
-
-    private nonisolated static func fetchAppleMusicPlaylistBlocking() -> PlaylistState? {
-        guard case .success(let output) = executeOSAScript(AppleMusicScript.playlist, timeout: 4) else { return nil }
-        return parseAppleMusicPlaylist(output)
     }
 
     public nonisolated static func parseAppleMusicPlaylist(_ output: String) -> PlaylistState? {
@@ -630,7 +675,7 @@ public final class SpotifyBridge: ObservableObject {
     }
 
     nonisolated static func executeOSA(
-        arguments: [String], timeout: TimeInterval
+        arguments: [String], timeout: TimeInterval, request: PlayerScriptRunner.Request? = nil
     ) -> Result<String, SpotifyBridgeError> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -652,23 +697,28 @@ public final class SpotifyBridge: ObservableObject {
             return .failure(.executionFailed(error.localizedDescription))
         }
 
-        let semaphore = DispatchSemaphore(value: 0)
+        // Cancellation wakes the waiter, but only actual child termination can
+        // release the next Music request. Keep those two signals distinct.
+        let exited = DispatchSemaphore(value: 0)
+        let wake = request?.wake ?? exited
         process.terminationHandler = { _ in
-            semaphore.signal()
+            exited.signal()
+            request?.wake.signal()
         }
 
+        guard request?.isCancelled != true else { return .failure(.timeout) }
         do {
             try process.run()
         } catch {
             return .failure(.executionFailed(error.localizedDescription))
         }
 
-        let waitResult = semaphore.wait(timeout: .now() + timeout)
-        if waitResult == .timedOut {
+        let waitResult = wake.wait(timeout: .now() + timeout)
+        if waitResult == .timedOut || request?.isCancelled == true {
             if process.isRunning { process.terminate() }
-            if semaphore.wait(timeout: .now() + 0.3) == .timedOut, process.isRunning {
+            if exited.wait(timeout: .now() + 0.3) == .timedOut, process.isRunning {
                 kill(process.processIdentifier, SIGKILL)
-                _ = semaphore.wait(timeout: .now() + 0.3)
+                _ = exited.wait(timeout: .now() + 0.3)
             }
             return .failure(.timeout)
         }

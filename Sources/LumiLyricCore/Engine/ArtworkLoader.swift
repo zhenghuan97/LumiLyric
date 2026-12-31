@@ -23,7 +23,7 @@ struct DecodedArtwork: Sendable {
 }
 
 struct ArtworkLoader: Sendable {
-    var native: @Sendable (TrackInfo) -> Data? = { SpotifyBridge.fetchAppleMusicArtwork(for: $0) }
+    var native: @Sendable (TrackInfo) async -> Data? = { await SpotifyBridge.fetchAppleMusicArtwork(for: $0) }
     var mediaRemote: @Sendable (TrackInfo) -> Data? = { track in
         let arguments = NetEaseMediaRemote.streamArguments + ["artwork", track.source.bundleIdentifier]
         guard case let .success(json) = SpotifyBridge.executeOSA(arguments: arguments, timeout: 1) else { return nil }
@@ -59,8 +59,8 @@ struct ArtworkLoader: Sendable {
         return item.artwork
     }
 
-    // Both script bridges wait synchronously for a child process. Keep that wait
-    // off the main actor and Swift's cooperative executor.
+    // MediaRemote waits synchronously for a child process. Keep that wait off
+    // the main actor and Swift's cooperative executor.
     private func runScript(_ script: @escaping @Sendable (TrackInfo) -> Data?, for track: TrackInfo) async -> Data? {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
@@ -70,14 +70,10 @@ struct ArtworkLoader: Sendable {
     }
 
     func load(_ track: TrackInfo, cache: (disk: ArtworkDiskCache, key: String)? = nil) async -> DecodedArtwork? {
-        let playerURL = ArtworkMatch.playerURL(for: track)
-        // A player-supplied URL is itself the cache key. Avoid a repeat CDN request.
-        if playerURL != nil, let cache, let hit = await cache.disk.read(cache.key) { return hit }
+        if let cache, let hit = await cache.disk.read(cache.key) { return hit }
         let result: DecodedArtwork?
-        if let local = await playerArtwork(track, url: playerURL) {
+        if let local = await playerArtwork(track, url: ArtworkMatch.playerURL(for: track)) {
             result = local
-        } else if playerURL == nil, let cache, let hit = await cache.disk.read(cache.key) {
-            return hit
         } else {
             result = await networkArtwork(track)
         }
@@ -87,7 +83,7 @@ struct ArtworkLoader: Sendable {
 
     private func playerArtwork(_ track: TrackInfo, url: URL?) async -> DecodedArtwork? {
         guard !Task.isCancelled else { return nil }
-        if track.source == .appleMusic, let result = DecodedArtwork(await runScript(native, for: track)) {
+        if track.source == .appleMusic, let result = DecodedArtwork(await native(track)) {
             return result
         }
         guard !Task.isCancelled else { return nil }
