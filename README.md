@@ -191,7 +191,7 @@ test_home="$(mktemp -d)"
 HOME="$test_home" CFFIXED_USER_HOME="$test_home" swift test
 ```
 
-- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **244 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
+- 三档构建分别覆盖调试、发布与 Swift 6 语言模式。全量 **262 项 XCTest** 覆盖多播放器仲裁、歌词解析与缓存、网易云 Now Playing helper、刘海手势、长歌词跟唱横移、沉浸模式、睡眠定时、随机/循环模式、听歌统计聚合与海报导出等。
 - 若在受限沙箱终端中 SwiftPM 报 `sandbox-exec: Operation not permitted`，给上述命令追加 `--disable-sandbox` 即可。
 - 调试启动参数：`--demo`（直接进入演示模式）、`--open-settings`、`--settings-tab=general`（或 `appearance` / `style` / `position` / `lyrics` / `quotes` / `general` / `lyrics-search`）、`--open-popover`、`--open-immersive`、`--enable-notch`。
 
@@ -310,7 +310,7 @@ Sources/
     Models/                  主题配置与预设、曲目与歌词模型
     UI/                      菜单栏主控面板、刘海灵动岛、桌面悬浮歌词与黑胶、
                              全屏沉浸窗口、设置中心、听歌统计与图表、歌词/听歌报告海报导出
-Tests/LumiLyricTests/        244 项 XCTest 单元测试
+Tests/LumiLyricTests/        262 项 XCTest 单元测试
 scripts/
   package.sh                 构建、签名、严格验签并安装到 /Applications/Melo.app
   generate_icon.swift        生成 Melo 全尺寸 SwiftUI 声波图标
