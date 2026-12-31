@@ -208,9 +208,7 @@ public final class LyricsViewModel: ObservableObject {
         let players = MultiPlayerBridge(spotify: self.spotifyBridge)
         self.players = players
         self.playlistReader = { await players.fetchCurrentPlaylist() }
-        self.artworkManager = artworkManager ?? ArtworkManager(loader: ArtworkLoader(
-            netEase: { await lyricsService.netEaseArtworkURL(for: $0) }
-        ))
+        self.artworkManager = artworkManager ?? ArtworkManager(loader: ArtworkLoader(lyricsService: lyricsService))
         self.lyricsService = lyricsService
         self.backdropSampler = backdropSampler ?? DesktopLuminanceSampler()
         self.audioDeviceManager = audioDeviceManager ?? AudioDeviceManager()
@@ -1146,13 +1144,10 @@ public final class LyricsViewModel: ObservableObject {
             candidates = []
             selectedCandidateIndex = 0
             isLoadingLyrics = (newTrack != nil)
+        }
+        if currentTrack != newTrack {
             currentTrack = newTrack
-            artworkManager.loadArtwork(for: newTrack)
-        } else if currentTrack != newTrack {
-            if currentTrack?.artworkURL != newTrack?.artworkURL || newTrack?.source == .appleMusic {
-                artworkManager.loadArtwork(for: newTrack)
-            }
-            currentTrack = newTrack
+            if let newTrack { artworkManager.loadArtwork(for: newTrack) }
         }
 
         if playlistVisible && trackChanged { refreshPlaylist() }
@@ -1179,6 +1174,7 @@ public final class LyricsViewModel: ObservableObject {
                 loadLyrics(for: newTrack, bypassCache: false)
             }
         } else {
+            artworkManager.loadArtwork(for: nil)
             lyricsTask?.cancel()
             lyricsGeneration &+= 1
             timeline.sync(position: 0, isPlaying: false, duration: 0, at: snapshot.sampledAt, forceSnap: true)

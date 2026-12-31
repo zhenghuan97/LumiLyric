@@ -301,14 +301,18 @@ enum NetEaseMediaRemote {
       function sample(withArtwork) {
         var path = R.localNowPlayingPlayerPath;
         var client = path.isNil() ? path : path.client;
+        if (client.isNil()) return {type: 'idle'};
+        var bundle = client.bundleIdentifier.isNil() ? '' : ObjC.unwrap(client.bundleIdentifier);
+        // Reject another player before asking MediaRemote to materialize its item or artwork.
+        if (withArtwork && (!argv[1] || bundle !== argv[1])) return {type: 'idle'};
         var item = R.localNowPlayingItem;
-        if (client.isNil() || item.isNil()) return {type: 'idle'};
+        if (item.isNil()) return {type: 'idle'};
         var info = item.nowPlayingInfo;
         if (info.isNil()) return {type: 'idle'};
         var stamp = info.objectForKey('kMRMediaRemoteNowPlayingInfoTimestamp');
         var metadata = {
           type: 'info',
-          bundle: client.bundleIdentifier.isNil() ? '' : ObjC.unwrap(client.bundleIdentifier),
+          bundle: bundle,
           title: text(info, 'kMRMediaRemoteNowPlayingInfoTitle'),
           artist: text(info, 'kMRMediaRemoteNowPlayingInfoArtist'),
           album: text(info, 'kMRMediaRemoteNowPlayingInfoAlbum'),
@@ -321,7 +325,7 @@ enum NetEaseMediaRemote {
         };
         // Use the same metadata snapshot for identity and bytes. Never send
         // artwork over the long-lived metadata stream.
-        if (withArtwork && metadata.bundle === 'com.apple.Music') {
+        if (withArtwork) {
           var cover = info.objectForKey('kMRMediaRemoteNowPlayingInfoArtworkData');
           if (!cover.isNil() && cover.isKindOfClass($.NSData) && cover.length <= 8388608) {
             metadata.artwork = ObjC.unwrap(cover.base64EncodedStringWithOptions(0));

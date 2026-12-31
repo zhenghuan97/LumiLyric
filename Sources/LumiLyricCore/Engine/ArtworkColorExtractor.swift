@@ -257,49 +257,69 @@ public final class ArtworkManager: ObservableObject {
     @Published public private(set) var currentImage: NSImage?
     @Published public private(set) var palette: ArtworkPalette = .default
 
-    private var imageCache: [String: (NSImage, ArtworkPalette)] = [:]
+    private typealias Entry = (key: String, image: NSImage, palette: ArtworkPalette)
+    private var imageCache: [Entry] = [] // least recently used first
     private var activeKey: String?
+    private var activeTrack: TrackInfo?
     private var fetchTask: Task<Void, Never>?
+    private var isBackingOff = false
     private let loader: ArtworkLoader
+    private let disk: ArtworkDiskCache
+    private let memoryLimit: Int
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    public convenience init() { self.init(loader: ArtworkLoader()) }
+    public convenience init() { self.init(loader: ArtworkLoader(lyricsService: LyricsService())) }
 
-    init(loader: ArtworkLoader) {
+    init(loader: ArtworkLoader, disk: ArtworkDiskCache = ArtworkDiskCache(), memoryLimit: Int = 12,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.loader = loader
+        self.disk = disk
+        self.memoryLimit = max(1, memoryLimit)
+        self.sleep = sleep
     }
 
     isolated deinit { fetchTask?.cancel() }
 
+    private func cacheKey(for track: TrackInfo) -> String {
+        if track.isDemo { return "demo:\(track.id)" }
+        if let url = ArtworkMatch.playerURL(for: track) { return "url:\(url.absoluteString)" }
+        let identity = ArtworkMatch.albumKey(for: track).map { "album:\($0)" }
+            ?? "track:\(track.appleMusicPersistentID ?? track.id):\(track.title):\(track.artist)"
+        return "\(track.source.rawValue):\(identity)"
+    }
+
     public func loadArtwork(for track: TrackInfo?) {
         guard let track else {
+            guard activeKey != nil else { return }
             fetchTask?.cancel()
             fetchTask = nil
             activeKey = nil
+            activeTrack = nil
+            isBackingOff = false
             currentImage = nil
             palette = .default
             return
         }
 
-        let key: String
-        if track.isDemo {
-            key = "demo:\(track.id)"
-        } else if track.source == .appleMusic {
-            key = ArtworkMatch.albumKey(for: track).map { "album:\($0)" }
-                ?? "track:\(track.appleMusicPersistentID ?? track.id):\(track.title):\(track.artist)"
-        } else if let url = track.artworkURL {
-            key = url
-        } else {
-            loadArtwork(for: nil)
-            return
+        let key = cacheKey(for: track)
+        let previous = activeTrack
+        activeTrack = track
+        // Coalesce album requests, and don't restart an exhausted retry budget
+        // when playback calibration reports the same song again.
+        if activeKey == key {
+            let sameSong = previous?.id == track.id && previous?.title == track.title
+            if currentImage != nil || sameSong || (fetchTask != nil && !isBackingOff) { return }
         }
-
-        if activeKey == key, currentImage != nil || fetchTask != nil { return }
         fetchTask?.cancel()
+        isBackingOff = false
         fetchTask = nil
         activeKey = key
-        if let cached = imageCache[key] {
-            currentImage = cached.0
-            palette = cached.1
+        if let index = imageCache.firstIndex(where: { $0.key == key }) {
+            let cached = imageCache.remove(at: index)
+            imageCache.append(cached)
+            currentImage = cached.image
+            palette = cached.palette
+            if !track.isDemo { Task { [disk] in await disk.touch(key) } }
             return
         }
         if track.isDemo {
@@ -311,19 +331,40 @@ public final class ArtworkManager: ObservableObject {
 
         currentImage = nil
         palette = .default
-        fetchTask = Task(priority: .utility) { [weak self, loader] in
-            let result = await loader.load(track)
-            guard let self, !Task.isCancelled, self.activeKey == key else { return }
-            self.fetchTask = nil
-            guard let result else { return }
-            let image = NSImage(cgImage: result.image, size: .zero)
-            self.cache(image, palette: result.palette, key: key)
+        fetchTask = Task(priority: .utility) { [weak self, loader, disk, sleep] in
+            let delays: [Duration] = [.seconds(2), .seconds(6), .seconds(15)]
+            var attempt = 0
+            while !Task.isCancelled, self?.activeKey == key, self?.currentImage == nil,
+                  let current = self?.activeTrack {
+                let result = await loader.load(current, cache: (disk, key))
+                guard !Task.isCancelled, self?.activeKey == key else { return }
+                if let result {
+                    let image = NSImage(cgImage: result.image, size: .zero)
+                    self?.cache(image, palette: result.palette, key: key)
+                    break
+                }
+                // An adjacent track may have taken over the same album request.
+                if self?.activeTrack?.id != current.id || self?.activeTrack?.title != current.title {
+                    attempt = 0
+                    continue
+                }
+                guard attempt < delays.count else { break }
+                self?.isBackingOff = true
+                do { try await sleep(delays[attempt]) } catch { break }
+                guard !Task.isCancelled else { return }
+                self?.isBackingOff = false
+                attempt += 1
+            }
+            if !Task.isCancelled, self?.activeKey == key {
+                self?.isBackingOff = false
+                self?.fetchTask = nil
+            }
         }
     }
 
     private func cache(_ image: NSImage, palette: ArtworkPalette, key: String) {
-        if imageCache.count >= 12, let evicted = imageCache.keys.first { imageCache.removeValue(forKey: evicted) }
-        imageCache[key] = (image, palette)
+        if imageCache.count >= memoryLimit { imageCache.removeFirst() }
+        imageCache.append((key, image, palette))
         currentImage = image
         self.palette = palette
     }

@@ -208,6 +208,8 @@ public struct LyricDocument: Codable, Sendable, Equatable {
     public let lines: [LyricLine]
     public let offsetFromFile: Double
     public let isSynced: Bool
+    // Optional so previously cached lyrics continue to decode.
+    var artworkURL: URL?
 
     public init(
         trackKey: String,

@@ -1,87 +1,8 @@
 import Foundation
 import ImageIO
 
-struct ArtworkMatch {
-    let title: String
-    let artist: String
-    let album: String
-    let url: URL
-
-    static func normalized(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                      locale: Locale(identifier: "en_US_POSIX"))
-            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
-    }
-
-    static func albumKey(for track: TrackInfo) -> String? {
-        let artist = normalized(track.artist), album = normalized(track.album)
-        guard !artist.isEmpty, !album.isEmpty, !["unknownalbum", "未知专辑", "single"].contains(album) else { return nil }
-        return "\(artist):\(album)"
-    }
-
-    static func best(in hits: [ArtworkMatch], for track: TrackInfo) -> URL? {
-        let artist = normalized(track.artist), title = normalized(track.title), album = normalized(track.album)
-        guard !artist.isEmpty, !title.isEmpty else { return nil }
-        let knownAlbum = albumKey(for: track) != nil
-        var best: (url: URL, score: Int)?
-        for hit in hits where normalized(hit.artist) == artist {
-            // Search can omit the requested song yet return its adjacent album tracks.
-            let sameTitle = normalized(hit.title) == title
-            let sameAlbum = knownAlbum && normalized(hit.album) == album
-            guard sameTitle || sameAlbum else { continue }
-            let score = 35 + (sameTitle ? 30 : 0) + (sameAlbum ? 40 : 0)
-            if score > (best?.score ?? 0) { best = (hit.url, score) }
-        }
-        return best?.url
-    }
-
-    static func netEaseURL(_ raw: String) -> URL? {
-        guard var parts = URLComponents(string: raw), let host = parts.host?.lowercased(),
-              host.hasSuffix(".music.126.net") || host.hasSuffix(".music.163.com") else { return nil }
-        parts.scheme = "https"
-        parts.queryItems = (parts.queryItems ?? []).filter { $0.name != "param" }
-            + [URLQueryItem(name: "param", value: "600y600")]
-        return parts.url
-    }
-
-    static func searchURL(for track: TrackInfo, country: String) -> URL? {
-        var components = URLComponents(string: "https://itunes.apple.com/search")
-        components?.queryItems = [
-            URLQueryItem(name: "term", value: "\(track.artist) \(track.title)"),
-            URLQueryItem(name: "media", value: "music"),
-            URLQueryItem(name: "entity", value: "song"),
-            URLQueryItem(name: "limit", value: "5"),
-            URLQueryItem(name: "country", value: country)
-        ]
-        let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            .replacingOccurrences(of: "%20", with: "+")
-        components?.percentEncodedQuery = query
-        return components?.url
-    }
-
-    static func itunesURL(_ data: Data, for track: TrackInfo) -> URL? {
-        struct Response: Decodable {
-            struct Hit: Decodable {
-                let artistName, trackName, collectionName, artworkUrl100: String?
-            }
-            let results: [Hit]
-        }
-        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
-        let covers = response.results.compactMap { hit -> ArtworkMatch? in
-            guard let raw = hit.artworkUrl100, var parts = URLComponents(string: raw),
-                  parts.host?.lowercased().hasSuffix(".mzstatic.com") == true else { return nil }
-            parts.scheme = "https"
-            parts.percentEncodedPath = parts.percentEncodedPath.replacingOccurrences(
-                of: #"/\d+x\d+bb\.(jpg|png|jpeg)$"#, with: "/600x600bb.jpg", options: .regularExpression)
-            guard let url = parts.url else { return nil }
-            return ArtworkMatch(title: hit.trackName ?? "", artist: hit.artistName ?? "",
-                                album: hit.collectionName ?? "", url: url)
-        }
-        return best(in: covers, for: track)
-    }
-}
-
 struct DecodedArtwork: Sendable {
+    let data: Data
     let image: CGImage
     let palette: ArtworkPalette
 
@@ -95,6 +16,7 @@ struct DecodedArtwork: Sendable {
             kCGImageSourceShouldCacheImmediately: true
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        self.data = data
         self.image = image
         self.palette = ArtworkColorExtractor.extractPalette(from: image)
     }
@@ -103,51 +25,138 @@ struct DecodedArtwork: Sendable {
 struct ArtworkLoader: Sendable {
     var native: @Sendable (TrackInfo) -> Data? = { SpotifyBridge.fetchAppleMusicArtwork(for: $0) }
     var mediaRemote: @Sendable (TrackInfo) -> Data? = { track in
-        let arguments = NetEaseMediaRemote.streamArguments + ["artwork"]
+        let arguments = NetEaseMediaRemote.streamArguments + ["artwork", track.source.bundleIdentifier]
         guard case let .success(json) = SpotifyBridge.executeOSA(arguments: arguments, timeout: 1) else { return nil }
         return mediaRemoteData(Data(json.utf8), for: track)
     }
-    var download: @Sendable (URL) async -> Data? = { url in
-        let request = URLRequest(url: url, timeoutInterval: 4)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+    var download: @Sendable (URL) async -> Data? = { await fetch($0, using: .shared) }
+    var cachedCover: @Sendable (TrackInfo) async -> URL? = { _ in nil }
+    var netEase: @Sendable (TrackInfo) async -> URL? = { await LyricsService().netEaseArtworkURL(for: $0) }
+
+    var searchBudget: Duration = .seconds(6)
+
+    static func fetch(_ url: URL, using session: URLSession) async -> Data? {
+        let request = URLRequest(url: url, timeoutInterval: url.host == "itunes.apple.com" ? 3 : 4)
+        guard let (data, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
         return data
     }
-    var netEase: @Sendable (TrackInfo) async -> URL? = { await LyricsService().netEaseArtworkURL(for: $0) }
 
     static func mediaRemoteData(_ json: Data, for track: TrackInfo) -> Data? {
         struct Item: Decodable {
-            let bundle, title, artist, album: String
+            let bundle, title, artist: String
+            let album: String?
             let artwork: Data
         }
         guard let item = try? JSONDecoder().decode(Item.self, from: json),
-              item.bundle == MusicPlayerSource.appleMusic.bundleIdentifier,
-              !track.title.isEmpty, item.title == track.title, item.artist == track.artist,
-              track.album.isEmpty || item.album.isEmpty || item.album == track.album else { return nil }
+              item.bundle == track.source.bundleIdentifier else { return nil }
+        let title = ArtworkMatch.normalized(track.title)
+        let album = ArtworkMatch.normalized(track.album)
+        let reportedAlbum = ArtworkMatch.normalized(item.album ?? "")
+        guard !title.isEmpty, ArtworkMatch.normalized(item.title) == title,
+              ArtworkMatch.artists(item.artist) == ArtworkMatch.artists(track.artist),
+              album.isEmpty || reportedAlbum.isEmpty || reportedAlbum == album else { return nil }
         return item.artwork
     }
 
-    // Executed outside the main actor. Decode each tier before committing to it,
-    // since both Music and image CDNs can return non-empty, invalid image bytes.
-    func load(_ track: TrackInfo) async -> DecodedArtwork? {
-        guard !Task.isCancelled else { return nil }
-        if track.source == .appleMusic {
-            if let result = DecodedArtwork(native(track)) { return result }
-            guard !Task.isCancelled else { return nil }
-            if let result = DecodedArtwork(mediaRemote(track)) { return result }
+    // Both script bridges wait synchronously for a child process. Keep that wait
+    // off the main actor and Swift's cooperative executor.
+    private func runScript(_ script: @escaping @Sendable (TrackInfo) -> Data?, for track: TrackInfo) async -> Data? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: script(track))
+            }
         }
-        if !Task.isCancelled, let raw = track.artworkURL, let url = URL(string: raw),
-           let result = DecodedArtwork(await download(url)) { return result }
-        guard track.source == .appleMusic, !track.artist.isEmpty, !track.title.isEmpty else { return nil }
+    }
+
+    func load(_ track: TrackInfo, cache: (disk: ArtworkDiskCache, key: String)? = nil) async -> DecodedArtwork? {
+        let playerURL = ArtworkMatch.playerURL(for: track)
+        // A player-supplied URL is itself the cache key. Avoid a repeat CDN request.
+        if playerURL != nil, let cache, let hit = await cache.disk.read(cache.key) { return hit }
+        let result: DecodedArtwork?
+        if let local = await playerArtwork(track, url: playerURL) {
+            result = local
+        } else if playerURL == nil, let cache, let hit = await cache.disk.read(cache.key) {
+            return hit
+        } else {
+            result = await networkArtwork(track)
+        }
+        if let result, let cache { await cache.disk.store(result.data, for: cache.key) }
+        return result
+    }
+
+    private func playerArtwork(_ track: TrackInfo, url: URL?) async -> DecodedArtwork? {
+        guard !Task.isCancelled else { return nil }
+        if track.source == .appleMusic, let result = DecodedArtwork(await runScript(native, for: track)) {
+            return result
+        }
+        guard !Task.isCancelled else { return nil }
+        if let url, let result = DecodedArtwork(await download(url)) { return result }
+        guard !Task.isCancelled else { return nil }
+        return DecodedArtwork(await runScript(mediaRemote, for: track))
+    }
+
+    private func networkArtwork(_ track: TrackInfo) async -> DecodedArtwork? {
+        guard !Task.isCancelled, !track.artist.isEmpty, !track.title.isEmpty else { return nil }
+        return await withTaskGroup(of: DecodedArtwork?.self) { group in
+            group.addTask { await search(track) }
+            group.addTask {
+                try? await Task.sleep(for: searchBudget)
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+    }
+
+    private enum SearchEvent: Sendable {
+        case candidate(URL?)
+        case image(DecodedArtwork?)
+    }
+
+    private func search(_ track: TrackInfo) async -> DecodedArtwork? {
         var tried = Set<URL>()
-        for country in ["cn", "us"] {
-            guard !Task.isCancelled else { return nil }
-            guard let query = ArtworkMatch.searchURL(for: track, country: country),
-                  let response = await download(query), !Task.isCancelled,
-                  let url = ArtworkMatch.itunesURL(response, for: track), tried.insert(url).inserted else { continue }
+        if let url = await cachedCover(track), !Task.isCancelled {
+            tried.insert(url)
             if let result = DecodedArtwork(await download(url)) { return result }
         }
-        guard !Task.isCancelled, let url = await netEase(track), !Task.isCancelled else { return nil }
-        return DecodedArtwork(await download(url))
+        guard !Task.isCancelled else { return nil }
+        let chinese = ArtworkMatch.containsHan(track.title + track.artist)
+        let regions = chinese ? ["tw", "hk", "us", "jp"] : ["us", "jp", "tw", "hk"]
+        return await withTaskGroup(of: SearchEvent.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { .candidate(await netEase(track)) }
+            for (index, country) in regions.enumerated() {
+                group.addTask {
+                    // Give the two preferred regions a head start. A slow or rate-limited
+                    // storefront never serializes the other searches or NetEase.
+                    if index >= 2 { try? await Task.sleep(for: .milliseconds(350)) }
+                    guard !Task.isCancelled, let query = ArtworkMatch.searchURL(for: track, country: country),
+                          let data = await download(query), !Task.isCancelled else { return .candidate(nil) }
+                    return .candidate(ArtworkMatch.itunesURL(data, for: track))
+                }
+            }
+            // Several storefronts often return the same CDN URL. Race distinct images,
+            // not just metadata, since a CDN may send invalid bytes with HTTP 200.
+            for await event in group {
+                guard !Task.isCancelled else { return nil }
+                switch event {
+                case .candidate(let url):
+                    if let url, tried.insert(url).inserted {
+                        group.addTask { .image(DecodedArtwork(await download(url))) }
+                    }
+                case .image(let image):
+                    if let image { return image }
+                }
+            }
+            return nil
+        }
+    }
+}
+
+extension ArtworkLoader {
+    init(lyricsService: LyricsService) {
+        self.init(cachedCover: { await lyricsService.cachedArtworkURL(for: $0) },
+                  netEase: { await lyricsService.netEaseArtworkURL(for: $0) })
     }
 }

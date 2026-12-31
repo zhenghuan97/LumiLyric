@@ -406,7 +406,7 @@ public final class SpotifyBridge: ObservableObject {
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("artwork")
         let script = AppleMusicScript.artwork(track, file: file)
-        guard case .success(let result) = executeOSAScript(script, timeout: 1.5),
+        guard case .success(let result) = executeOSAScript(script, timeout: 4),
               result.trimmingCharacters(in: .whitespacesAndNewlines) == "ok" else { return nil }
         return try? Data(contentsOf: file)
     }

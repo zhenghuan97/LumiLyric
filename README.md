@@ -125,7 +125,7 @@
 - **构建工具**：Xcode 或 Xcode Command Line Tools（提供 `swift`、`codesign`、`iconutil`、`security`）；Swift 工具链 **5.9 及以上**（`// swift-tools-version: 5.9`），已通过 **Swift 6 语言模式**构建验证。
 - **零第三方依赖**：`Package.swift` 仅包含 `LumiLyricCore` 库、`LumiLyric` 可执行目标与 `LumiLyricTests` 测试目标，无需 Node.js、Electron、CocoaPods 或任何网络包管理器。
 - **硬件**：刘海灵动岛仅在带物理刘海的内建屏幕显示；外接显示器与非刘海 Mac 可正常使用桌面歌词、菜单栏歌词、迷你黑胶与全屏沉浸模式。
-- 搜词会访问 `music.163.com` 与 `lrclib.net`。Apple Music 和系统「正在播放」都没有提供可用封面时，应用会向 `itunes.apple.com` 查询歌手与歌名，优先从 `mzstatic.com` 加载 600×600 封面，也可使用网易云搜索结果中的专辑图。
+- 搜词会访问 `music.163.com` 与 `lrclib.net`。Apple Music、网易云音乐和 Spotify 的封面会优先从播放器、系统「正在播放」和本机缓存读取。缺图时，应用会根据歌手与歌名向网易云音乐和 `itunes.apple.com` 查询，从对应的图片服务加载 600×600 封面。封面缓存在 `~/Library/Caches/LumiLyric/ArtworkCache/`，最多保留 120 张或 30 MB，达到任一上限时优先清理最久未使用的图片。
 
 ### 一键编译安装
 

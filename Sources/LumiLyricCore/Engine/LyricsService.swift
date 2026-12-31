@@ -39,7 +39,7 @@ public actor LyricsService {
     private let cacheDirectory: URL
 
     public init(cacheDirectory: URL? = nil, sessionConfiguration: URLSessionConfiguration = .default) {
-        let config = sessionConfiguration
+        let config = sessionConfiguration.copy() as! URLSessionConfiguration
         config.timeoutIntervalForRequest = 6.0
         config.timeoutIntervalForResource = 10.0
         config.httpAdditionalHeaders = [
@@ -97,10 +97,10 @@ public actor LyricsService {
             )
         }
 
-        async let neteaseSearch = sharedNetEaseSearch(for: track, refresh: bypassCache)
+        let neteaseSearch = sharedNetEaseSearch(for: track, refresh: bypassCache)
         async let lrclibSearch = searchLRCLIBCandidates(for: track)
 
-        let (neteaseRes, lrclibRes) = await (neteaseSearch, lrclibSearch)
+        let (neteaseRes, lrclibRes) = await (neteaseSearch.value, lrclibSearch)
         let hadNetworkError = neteaseRes.hadError && lrclibRes.hadError
 
         // 1) Rank NetEase raw hits first so we resolve the top 2 NetEase songs (with real yrc/tlyric)
@@ -150,6 +150,7 @@ public actor LyricsService {
             }
         }
 
+        selectedDocument?.artworkURL = neteaseRes.artworkURL
         if let selectedDocument, !Task.isCancelled {
             saveCachedDocument(selectedDocument, for: bypassCache ? preferredKey(for: track) : track.cacheKey)
         }
@@ -275,6 +276,8 @@ public actor LyricsService {
     }
 
     public func clearCache() {
+        activeSearch?.task.cancel()
+        activeSearch = nil
         guard let files = try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil) else {
             return
         }
@@ -315,21 +318,40 @@ public actor LyricsService {
 
     // Share the active song search with artwork, even when lyrics finish first.
     // Only one song is retained. Manual lyric queries never replace this result.
-    private var appleSearch: (track: TrackInfo, task: Task<SourceSearchResult, Never>)?
+    private var activeSearch: (track: TrackInfo, task: Task<SourceSearchResult, Never>)?
 
-    private func sharedNetEaseSearch(for track: TrackInfo, refresh: Bool = false) async -> SourceSearchResult {
-        guard track.source == .appleMusic else { return await searchNetEaseCandidates(for: track) }
-        if !refresh, let appleSearch, appleSearch.track == track {
-            return await appleSearch.task.value
+    private func sharedNetEaseSearch(for track: TrackInfo, refresh: Bool = false) -> Task<SourceSearchResult, Never> {
+        if !refresh, let activeSearch, activeSearch.track == track {
+            return activeSearch.task
         }
-        appleSearch?.task.cancel()
+        activeSearch?.task.cancel()
         let task = Task { await searchNetEaseCandidates(for: track) }
-        appleSearch = (track, task)
-        return await task.value
+        activeSearch = (track, task)
+        return task
+    }
+
+    func cachedArtworkURL(for track: TrackInfo) -> URL? {
+        let url = loadPreferredDocument(for: track)?.artworkURL ?? loadCachedDocument(for: track.cacheKey)?.artworkURL
+        return url.flatMap { ArtworkMatch.netEaseURL($0.absoluteString) }
     }
 
     func netEaseArtworkURL(for track: TrackInfo) async -> URL? {
-        await sharedNetEaseSearch(for: track).artworkURL
+        guard !Task.isCancelled else { return nil }
+        // A winning storefront or the artwork deadline can stop waiting without
+        // cancelling the same request that is still supplying lyric candidates.
+        let task = sharedNetEaseSearch(for: track)
+        let (stream, continuation) = AsyncStream<URL>.makeStream()
+        Task {
+            if let url = await task.value.artworkURL {
+                continuation.yield(url)
+            } else if activeSearch?.task == task {
+                // Share even a miss with lyrics once, but let the next artwork retry search again.
+                activeSearch = nil
+            }
+            continuation.finish()
+        }
+        for await url in stream { return url }
+        return nil
     }
 
     private struct NetEaseSearchResponse: Decodable {
@@ -341,9 +363,10 @@ public actor LyricsService {
             struct Album: Decodable { let name, picUrl: String? }
             let id: Int
             let name: String
-            let artists: [Artist]?
-            let album: Album?
-            let duration: Double?
+            // Cloud search uses abbreviated keys. Legacy web responses omit picUrl.
+            let ar, artists: [Artist]?
+            let al, album: Album?
+            let dt, duration: Double?
         }
         let result: ResultBody?
     }
@@ -359,18 +382,24 @@ public actor LyricsService {
     }
 
     private func searchNetEaseCandidates(for track: TrackInfo) async -> SourceSearchResult {
-        let query = "\(track.title) \(track.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
+        let cloud = await searchNetEaseCandidates(for: track, path: "/api/cloudsearch/pc")
+        guard cloud.candidates.isEmpty, !Task.isCancelled else { return cloud }
+        return await searchNetEaseCandidates(for: track, path: "/api/search/get/web")
+    }
+
+    private func searchNetEaseCandidates(for track: TrackInfo, path: String) async -> SourceSearchResult {
+        let query = "\(ArtworkMatch.searchTitle(track.title)) \(track.artist)".trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return SourceSearchResult(candidates: [], hadError: false) }
 
-        var components = URLComponents(string: "https://music.163.com/api/search/get/web")
+        var components = URLComponents(string: "https://music.163.com\(path)")
         components?.queryItems = [
             URLQueryItem(name: "s", value: query),
             URLQueryItem(name: "type", value: "1"),
-            URLQueryItem(name: "limit", value: "6")
+            URLQueryItem(name: "limit", value: "10")
         ]
         guard let url = components?.url else { return SourceSearchResult(candidates: [], hadError: false) }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: 3)
         request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
         request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
 
@@ -384,14 +413,14 @@ public actor LyricsService {
                 return SourceSearchResult(candidates: [], hadError: false)
             }
             let candidates = songs.map { song in
-                let artistNames = (song.artists ?? []).compactMap(\.name).joined(separator: ", ")
-                let durSec = (song.duration ?? 0) / 1000.0
+                let artistNames = (song.ar ?? song.artists ?? []).compactMap(\.name).joined(separator: ", ")
+                let durSec = (song.dt ?? song.duration ?? 0) / 1000.0
                 return LyricCandidate(
                     id: "netease_\(song.id)",
                     source: .netease,
                     title: song.name,
                     artist: artistNames,
-                    album: song.album?.name ?? "",
+                    album: song.al?.name ?? song.album?.name ?? "",
                     duration: durSec,
                     hasWordTiming: false,
                     hasTranslation: false,
@@ -400,8 +429,9 @@ public actor LyricsService {
                 )
             }
             let covers = zip(songs, candidates).compactMap { song, candidate -> ArtworkMatch? in
-                guard let raw = song.album?.picUrl, let url = ArtworkMatch.netEaseURL(raw) else { return nil }
-                return ArtworkMatch(title: candidate.title, artist: candidate.artist, album: candidate.album, url: url)
+                guard let raw = song.al?.picUrl ?? song.album?.picUrl, let url = ArtworkMatch.netEaseURL(raw) else { return nil }
+                return ArtworkMatch(title: candidate.title, artist: candidate.artist, album: candidate.album,
+                                    url: url, duration: candidate.duration)
             }
             return SourceSearchResult(candidates: candidates, hadError: false,
                                       artworkURL: ArtworkMatch.best(in: covers, for: track))
